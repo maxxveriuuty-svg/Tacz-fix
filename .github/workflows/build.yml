@@ -9,6 +9,10 @@ jobs:
       - uses: actions/checkout@v4
       - name: Get TaCZ 2.1.1 and apply the fix
         run: |
+          if [ ! -f fix.patch ]; then
+            unzip -o fix.zip -d unzipped
+            cp "$(find unzipped -name '*.patch' | head -n 1)" fix.patch
+          fi
           git clone --depth 1 --branch v2.1.1 https://github.com/RadiantByte/TACZ-Bedrock-Android.git tacz
           cd tacz
           git apply --whitespace=nowarn ../fix.patch
