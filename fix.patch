@@ -16,7 +16,7 @@ index e6aa71f..78fdd31 100644
    }
  }
 diff --git a/addon/tacz_bp/manifest.json b/addon/tacz_bp/manifest.json
-index f5cdbe9..3e31984 100644
+index f5cdbe9..61783e2 100644
 --- a/addon/tacz_bp/manifest.json
 +++ b/addon/tacz_bp/manifest.json
 @@ -7,7 +7,7 @@
@@ -24,7 +24,7 @@ index f5cdbe9..3e31984 100644
        2,
        1,
 -      1
-+      4
++      6
      ],
      "min_engine_version": [
        1,
@@ -33,7 +33,7 @@ index f5cdbe9..3e31984 100644
          2,
          1,
 -        1
-+        4
++        6
        ]
      },
      {
@@ -42,7 +42,7 @@ index f5cdbe9..3e31984 100644
          2,
          1,
 -        1
-+        4
++        6
        ]
      },
      {
@@ -51,7 +51,7 @@ index f5cdbe9..3e31984 100644
          2,
          1,
 -        1
-+        4
++        6
        ],
        "entry": "scripts/main.js"
      }
@@ -160,7 +160,7 @@ index 8428545..110bb0e 100644
 +    }
  }
 diff --git a/addon/tacz_bp/scripts/main.js b/addon/tacz_bp/scripts/main.js
-index a410ba9..a8ab84c 100644
+index a410ba9..f8c367f 100644
 --- a/addon/tacz_bp/scripts/main.js
 +++ b/addon/tacz_bp/scripts/main.js
 @@ -11,7 +11,7 @@ import { ActionFormData, ModalFormData, FormCancelationReason } from "@minecraft
@@ -187,14 +187,14 @@ index a410ba9..a8ab84c 100644
 +    } catch { return "Mob"; }
 +}
 +
-+function safeHitFeedback(shooter, headshot, killed, victim) {
++function safeHitFeedback(shooter, headshot, killed, victim, longshot = false) {
      if (!isEntityValid(shooter)) return;
 +    if (killed && victim) {
 +        try { shooter.addExperience(headshot ? 150 : 100); } catch {}
 +    }
 +    if (killed && victim && optionsFor(shooter).native) {
 +        const killer = String(shooter.name || "You").replace(/\|/g, "");
-+        notifyNative(shooter, `kf_${headshot ? 1 : 0}|${killer}|${victim}`);
++        notifyNative(shooter, `kf_${(headshot ? 1 : 0) | (longshot ? 2 : 0)}|${killer}|${victim}`);
 +    }
      const cfg = optionsFor(shooter);
      if (killed && !cfg.killAmountEnable && !cfg.hitMarkerEnable) return;
@@ -229,7 +229,7 @@ index a410ba9..a8ab84c 100644
              shooter,
              `${zone} §7(${dist.toFixed(1)}m) §8| §e+${effDmg.toFixed(1)} §8| §aΣ ${st.total.toFixed(1)} §7(${st.hits}x · ${dps.toFixed(1)} DPS)`
          );
-@@ -463,10 +486,21 @@ function isDamageableTarget(target) {
+@@ -463,10 +486,28 @@ function isDamageableTarget(target) {
      return true;
  }
  
@@ -243,15 +243,22 @@ index a410ba9..a8ab84c 100644
 +    } catch { return false; }
 +}
 +
++const lastHurt = new Map(); // entity id -> tick of the last hit Minecraft itself accepted
++
  function applyBulletDamageNow(target, shooter, dmg, armorIgnore, headshot, hitPos, dir, knockback, igniteEnt) {
      if (!isDamageableTarget(target) || dmg <= 0.01) return false;
  
      const hpBefore = readHealth(target);
 +    const victim = victimName(target); // read now: a dead mob can't be queried
++    let longshot = false;
++    try {
++        const a = shooter.location, c = target.location;
++        longshot = Math.hypot(a.x - c.x, a.y - c.y, a.z - c.z) >= 30;
++    } catch {}
      const wasAlive = hpBefore === null || hpBefore > 0;
      const validShooter = isEntityValid(shooter);
      const source = validShooter ? { damagingEntity: shooter } : {};
-@@ -494,6 +528,12 @@ function applyBulletDamageNow(target, shooter, dmg, armorIgnore, headshot, hitPo
+@@ -494,6 +535,27 @@ function applyBulletDamageNow(target, shooter, dmg, armorIgnore, headshot, hitPo
          }
      }
  
@@ -261,19 +268,34 @@ index a410ba9..a8ab84c 100644
 +        try { applied = target.applyDamage(dmg, { cause: EntityDamageCause.override, ...source }); } catch {}
 +    }
 +
++    // Still no health lost, right after a hit that did land: that is the protection window,
++    // so take the health off directly. Targets that never accept damage stay immune.
++    if (wasAlive && hpBefore !== null && isEntityValid(target)) {
++        const hpNow = readHealth(target);
++        if (hpNow !== null && hpNow < hpBefore) {
++            if (lastHurt.size > 256) lastHurt.clear();
++            lastHurt.set(target.id, system.currentTick);
++        } else if (system.currentTick - (lastHurt.get(target.id) ?? -100) <= 10 && canForceDamage(target)) {
++            try {
++                target.getComponent("minecraft:health").setCurrentValue(Math.max(0, hpBefore - dmg));
++                applied = true;
++            } catch {}
++        }
++    }
++
      if (!applied) return false;
  
      if (igniteEnt && isEntityValid(target)) {
-@@ -524,7 +564,7 @@ function applyBulletDamageNow(target, shooter, dmg, armorIgnore, headshot, hitPo
+@@ -524,7 +586,7 @@ function applyBulletDamageNow(target, shooter, dmg, armorIgnore, headshot, hitPo
  
      }
  
 -    safeHitFeedback(shooter, headshot, killed);
-+    safeHitFeedback(shooter, headshot, killed, victim);
++    safeHitFeedback(shooter, headshot, killed, victim, longshot);
      return true;
  }
  
-@@ -1353,9 +1393,14 @@ try {
+@@ -1353,9 +1415,14 @@ try {
                      handleAmmoBoxUse(e.source);
                  },
              });
@@ -289,7 +311,7 @@ index a410ba9..a8ab84c 100644
                  },
              });
          } catch {
-@@ -1392,16 +1437,83 @@ try {
+@@ -1392,16 +1459,83 @@ try {
  
  }
  
@@ -333,24 +355,24 @@ index a410ba9..a8ab84c 100644
 +            lastInteractTick.set(ev.source.id, now);
 +            try { ev.source?.onScreenDisplay?.setActionBar("§6[TaCZ] hook:itemUse"); } catch {}
 +            void selectedCreativeCaliber(ev.source, ev.itemStack, ammoIds);
-         }
-     });
- } catch {
- 
- }
- 
-+try {
-+    // DIAG47: using the box on a block fires itemUseOn, not itemUse.
-+    world.afterEvents.itemUseOn.subscribe((ev) => {
-+        if (ev.itemStack?.typeId === "tacz:creative_ammo") {
-+            try { ev.source?.onScreenDisplay?.setActionBar("§6[TaCZ] hook:itemUseOn"); } catch {}
-+            void selectedCreativeCaliber(ev.source, ev.itemStack, ammoIds);
 +        }
 +    });
 +} catch {
 +
 +}
 +
++try {
++    // DIAG47: using the box on a block fires itemUseOn, not itemUse.
++    world.afterEvents.itemUseOn.subscribe((ev) => {
++        if (ev.itemStack?.typeId === "tacz:creative_ammo") {
++            try { ev.source?.onScreenDisplay?.setActionBar("§6[TaCZ] hook:itemUseOn"); } catch {}
++            void selectedCreativeCaliber(ev.source, ev.itemStack, ammoIds);
+         }
+     });
+ } catch {
+ 
+ }
+ 
 +try {
 +    // DIAG49: last-resort picker trigger for builds where the use events
 +    // above do not fire for this item: watch the vanilla using-item state
@@ -373,7 +395,7 @@ index a410ba9..a8ab84c 100644
  try {
      world.afterEvents.playerInteractWithEntity.subscribe((ev) => {
          const player = ev.player;
-@@ -1693,6 +1805,7 @@ function meleeWithGun(shooter, expected) {
+@@ -1693,6 +1827,7 @@ function meleeWithGun(shooter, expected) {
                      break;
                  }
                  const hpBefore = readHealth(ent);
@@ -381,7 +403,7 @@ index a410ba9..a8ab84c 100644
                  let ok = ent.applyDamage(dmg, {
                      cause: EntityDamageCause.entityAttack,
                      damagingEntity: shooter,
-@@ -1708,7 +1821,7 @@ function meleeWithGun(shooter, expected) {
+@@ -1708,7 +1843,7 @@ function meleeWithGun(shooter, expected) {
                      const killed = !isEntityValid(ent) || (hpAfter !== null && hpAfter <= 0);
                      safeKnockback(ent, dir.x, dir.z, kb, 0.28);
                      safeParticle(dim, "minecraft:critical_hit_emitter", hpPos);
@@ -390,7 +412,7 @@ index a410ba9..a8ab84c 100644
                      break;
                  }
              }
-@@ -1825,15 +1938,73 @@ function setOptions(player, flags, sound, target, reset) {
+@@ -1825,15 +1960,73 @@ function setOptions(player, flags, sound, target, reset) {
          hitMarkerEnable: !!(flags & 32), killAmountEnable: !!(flags & 64), thermalView: !!(flags & 128),
          soundAlertDistance: arg(sound, 0, 128, 64),
          targetSoundDistance: arg(target, 16, 256, 128),
@@ -465,7 +487,7 @@ index a410ba9..a8ab84c 100644
      }
      if (!expectedHeld) return;
      const [slot, gun, instance, session] = expectedHeld;
-@@ -1853,6 +2024,10 @@ function applyNativeAction(player, [action, args, expectedHeld]) {
+@@ -1853,6 +2046,10 @@ function applyNativeAction(player, [action, args, expectedHeld]) {
              if (profile.ammo) {
                  const stored = readAmmoBox(player)[itemForAmmo(profile.ammo)] || 0;
                  notifyNative(player, "box_" + stored + "_" + profile.ammo);
@@ -476,7 +498,7 @@ index a410ba9..a8ab84c 100644
              }
              break;
          }
-@@ -1874,6 +2049,80 @@ function applyNativeAction(player, [action, args, expectedHeld]) {
+@@ -1874,6 +2071,90 @@ function applyNativeAction(player, [action, args, expectedHeld]) {
      }
  }
  
@@ -549,8 +571,18 @@ index a410ba9..a8ab84c 100644
 +
 +if (typeof nativeBridge === "function") system.runInterval(() => {
 +    for (const player of world.getAllPlayers()) {
-+        if (!optionsByPlayer.get(player.id)?.minimap) continue;
-+        try { updateMiniMap(player); } catch {}
++        const options = optionsByPlayer.get(player.id);
++        if (!options) continue;
++        const report = (text) => {
++            if (system.currentTick % 20 === 0) notifyNative(player, `mt_${text}`.slice(0, 140));
++        };
++        if (!options.minimap) { report("pack says map is off"); continue; }
++        try {
++            updateMiniMap(player);
++            report("");
++        } catch (error) {
++            report(String(error));
++        }
 +    }
 +}, 1);
 +
@@ -558,7 +590,7 @@ index a410ba9..a8ab84c 100644
      const pending = nativeBridge();
      if (typeof pending !== "string") return;
 diff --git a/addon/tacz_rp/manifest.json b/addon/tacz_rp/manifest.json
-index 403dd4d..18c8ed1 100644
+index 403dd4d..8c07859 100644
 --- a/addon/tacz_rp/manifest.json
 +++ b/addon/tacz_rp/manifest.json
 @@ -7,7 +7,7 @@
@@ -566,7 +598,7 @@ index 403dd4d..18c8ed1 100644
        2,
        1,
 -      1
-+      4
++      6
      ],
      "min_engine_version": [
        1,
@@ -575,7 +607,7 @@ index 403dd4d..18c8ed1 100644
          2,
          1,
 -        1
-+        4
++        6
        ]
      }
    ],
@@ -2486,7 +2518,7 @@ index 0000000..b7ef989
 +
 +THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 diff --git a/manifest.json b/manifest.json
-index af6d00e..1d1a3ad 100644
+index af6d00e..1d75b5e 100644
 --- a/manifest.json
 +++ b/manifest.json
 @@ -1,7 +1,7 @@
@@ -2494,12 +2526,12 @@ index af6d00e..1d1a3ad 100644
    "type": "preload-native",
    "name": "TaCZ Bedrock Android",
 -  "version": "2.1.1",
-+  "version": "2.1.4",
++  "version": "2.1.6",
    "author": "Rosa, MrPokeG, ZXW & Kaalu",
    "entry": "libtacz_bedrock.so",
    "minecraft_versions": [
 diff --git a/scripts/package.py b/scripts/package.py
-index d3ac5da..1e7fcbe 100644
+index d3ac5da..7510027 100644
 --- a/scripts/package.py
 +++ b/scripts/package.py
 @@ -9,7 +9,7 @@ from gunpacks import PackCatalog, read_jsonc, read_pack
@@ -2507,7 +2539,7 @@ index d3ac5da..1e7fcbe 100644
  ROOT = Path(__file__).resolve().parents[1]
  DIST = ROOT / "dist"
 -VERSION = "2.1.1"
-+VERSION = "2.1.4"
++VERSION = "2.1.6"
  NATIVE_PACK = ROOT / "addon/tacz_rp/gunpacks/tacz_default_gun.zip"
  PRESETS = {"Light": 2, "Medium": 5, "Heavy": None}
  
@@ -3413,7 +3445,7 @@ index c49c277..185bf47 100644
      const void* mApi = nullptr;
      uint64_t mProvider = 0;
 diff --git a/src/game/EngineAnchors.cpp b/src/game/EngineAnchors.cpp
-index 3469227..2b4ca0d 100644
+index 3469227..ea844f5 100644
 --- a/src/game/EngineAnchors.cpp
 +++ b/src/game/EngineAnchors.cpp
 @@ -2,6 +2,7 @@
@@ -3424,7 +3456,7 @@ index 3469227..2b4ca0d 100644
  #include <nlohmann/json.hpp>
  
  #include <algorithm>
-@@ -65,6 +66,44 @@ int copyHeatBlobs(float* out, int maxBlobs) {
+@@ -65,6 +66,50 @@ int copyHeatBlobs(float* out, int maxBlobs) {
      return count;
  }
  
@@ -3435,6 +3467,7 @@ index 3469227..2b4ca0d 100644
 +std::mutex gMiniMapMutex;
 +MiniMap gMiniMap;
 +std::atomic<uint32_t> gMiniMapSeq{0};
++std::string gMiniMapNote;
 +std::mutex gPlayerCardMutex;
 +PlayerCard gPlayerCard;
 +std::atomic<uint32_t> gPlayerCardSeq{0};
@@ -3454,6 +3487,11 @@ index 3469227..2b4ca0d 100644
 +
 +uint32_t miniMapSeq() { return gMiniMapSeq.load(); }
 +
++std::string miniMapNote() {
++    std::lock_guard lock(gMiniMapMutex);
++    return gMiniMapNote;
++}
++
 +PlayerCard readPlayerCard() {
 +    std::lock_guard lock(gPlayerCardMutex);
 +    return gPlayerCard;
@@ -3469,7 +3507,7 @@ index 3469227..2b4ca0d 100644
  namespace tacz::android {
  namespace {
  
-@@ -250,6 +289,28 @@ bool readLibcxxString(const void* strAddr, std::string_view& out, size_t maxLen
+@@ -250,6 +295,28 @@ bool readLibcxxString(const void* strAddr, std::string_view& out, size_t maxLen
      return true;
  }
  
@@ -3498,7 +3536,7 @@ index 3469227..2b4ca0d 100644
  const std::byte* findCompoundNode(const void* compound, std::string_view key) {
      if (!isSafePtr(compound)) return nullptr;
      const auto* base = reinterpret_cast<const std::byte*>(compound);
-@@ -499,6 +560,20 @@ void* gRenderLevelPrepTarget = nullptr;
+@@ -499,6 +566,20 @@ void* gRenderLevelPrepTarget = nullptr;
  RenderLevelPrepFn gOrigRenderLevelPrep = nullptr;
  void* gInGameRenderTarget = nullptr;
  InGameRenderFn gOrigInGameRender = nullptr;
@@ -3519,7 +3557,7 @@ index 3469227..2b4ca0d 100644
  void* gTickPlayerBboxTarget = nullptr;
  TickPlayerBboxFn gOrigTickPlayerBbox = nullptr;
  
-@@ -785,6 +860,21 @@ void detourRenderItem(
+@@ -785,6 +866,21 @@ void detourRenderItem(
      void* self, void* renderContext, void* entity, const void* item,
      bool posAndRotSetByJSON, uint8_t itemFlags, bool useMatrixAsIs, bool renderingMainHand
  ) {
@@ -3541,7 +3579,7 @@ index 3469227..2b4ca0d 100644
      if (isThirdPersonWorldFlags(itemFlags) && hasDropVisual(entity)) return;
      auto nativeDraw = [&]() {
          if (gOrigRenderItem) {
-@@ -801,23 +891,122 @@ void detourRenderItem(
+@@ -801,23 +897,122 @@ void detourRenderItem(
      }
  
      if (!gThirdPersonItemCb || !isThirdPersonWorldFlags(itemFlags) || !renderingMainHand) {
@@ -3664,7 +3702,7 @@ index 3469227..2b4ca0d 100644
          nativeDraw();
          return;
      }
-@@ -829,6 +1018,7 @@ void detourRenderItem(
+@@ -829,6 +1024,7 @@ void detourRenderItem(
  
      bool suppress = false;
      try {
@@ -3672,7 +3710,7 @@ index 3469227..2b4ca0d 100644
          suppress = gThirdPersonItemCb(view);
      } catch (...) {
          suppress = false;
-@@ -952,6 +1142,11 @@ std::mutex gInvQueryMutex;
+@@ -952,6 +1148,11 @@ std::mutex gInvQueryMutex;
  std::string gInvAmmoQuery;
  std::string gBoxAmmoId;
  int gBoxAmmoCount = 0;
@@ -3684,7 +3722,7 @@ index 3469227..2b4ca0d 100644
  std::atomic<bool> gLoggedFirstHeld{false};
  std::atomic<bool> gLoggedFirstIcon{false};
  std::atomic<uint64_t> gIconCalls{0};
-@@ -970,6 +1165,100 @@ bool receiveScriptSignal(std::string_view signal) {
+@@ -970,6 +1171,107 @@ bool receiveScriptSignal(std::string_view signal) {
      if (signal == "wb_open_gun") gPendingWorkbenchKind.store(1, std::memory_order_release);
      else if (signal == "wb_open_ammo") gPendingWorkbenchKind.store(2, std::memory_order_release);
      else if (signal == "wb_open_att") gPendingWorkbenchKind.store(3, std::memory_order_release);
@@ -3715,6 +3753,11 @@ index 3469227..2b4ca0d 100644
 +        std::lock_guard lock(gTargetHitMutex);
 +        hit.seq = gTargetHit.seq + 1;
 +        gTargetHit = hit;
++    }
++    else if (signal.starts_with("mt_")) {
++        std::lock_guard lock(gMiniMapMutex);
++        gMiniMapNote = std::string(signal.substr(3));
++        gMiniMapSeq.fetch_add(1);
 +    }
 +    else if (signal.starts_with("mm_")) {
 +        // mm_<originX>|<originZ>|<cells, three per character>
@@ -3775,7 +3818,9 @@ index 3469227..2b4ca0d 100644
 +        std::lock_guard lock(gKillFeedMutex);
 +        KillEvent ev;
 +        ev.seq = gKillSeq.load() + 1;
-+        ev.headshot = text.substr(0, a) == "1";
++        const int bits = a > 0 ? text[0] - '0' : 0;
++        ev.headshot = (bits & 1) != 0;
++        ev.longshot = (bits & 2) != 0;
 +        ev.killer = std::string(text.substr(a + 1, b - a - 1));
 +        ev.victim = std::string(text.substr(b + 1));
 +        gKillFeed.push_back(std::move(ev));
@@ -3785,7 +3830,7 @@ index 3469227..2b4ca0d 100644
      else if (signal.starts_with("box_")) {
          const auto sep = signal.find('_', 4);
          if (sep == std::string_view::npos || sep + 1 >= signal.size()) return false;
-@@ -981,6 +1270,29 @@ bool receiveScriptSignal(std::string_view signal) {
+@@ -981,6 +1283,29 @@ bool receiveScriptSignal(std::string_view signal) {
          gBoxAmmoId = signal.substr(sep + 1);
          gBoxAmmoCount = count;
      }
@@ -3815,7 +3860,7 @@ index 3469227..2b4ca0d 100644
      else if (signal == "hf_count") gPendingHfCountedKills.fetch_add(1, std::memory_order_relaxed);
      else if (signal.starts_with("heat_batch_")) publishHeat(signal.data() + sizeof("heat_batch_") - 1);
      else if (signal.starts_with("drop_batch_")) publishDropVisuals(signal.substr(sizeof("drop_batch_") - 1));
-@@ -1230,6 +1542,7 @@ void detourRenderLevelPrep(void* screen, void* screenCtx, void* levelRenderer, v
+@@ -1230,6 +1555,7 @@ void detourRenderLevelPrep(void* screen, void* screenCtx, void* levelRenderer, v
  
  void detourInGameRender(void* screen, void* screenCtx, void* frame) {
      CameraRenderScope scope;
@@ -3823,7 +3868,7 @@ index 3469227..2b4ca0d 100644
      if (gOrigInGameRender) gOrigInGameRender(screen, screenCtx, frame);
  }
  
-@@ -1715,6 +2028,30 @@ void readPlayerKinematics(void* player, PlayerKinematics& out) {
+@@ -1715,6 +2041,30 @@ void readPlayerKinematics(void* player, PlayerKinematics& out) {
      gLocalPosValid.store(true, std::memory_order_relaxed);
  }
  
@@ -3854,7 +3899,7 @@ index 3469227..2b4ca0d 100644
  void readInventoryAmmo(void* player, const std::string& targetAmmoId, InventoryAmmoState& out) {
      out = InventoryAmmoState{};
  
-@@ -1784,9 +2121,9 @@ void readInventoryAmmo(void* player, const std::string& targetAmmoId, InventoryA
+@@ -1784,9 +2134,9 @@ void readInventoryAmmo(void* player, const std::string& targetAmmoId, InventoryA
                  const void* data = nullptr;
                  std::memcpy(&data, sb + kItemStackUserDataOffset, sizeof(data));
                  std::string caliber;
@@ -3867,7 +3912,7 @@ index 3469227..2b4ca0d 100644
                  }
              }
              continue;
-@@ -1850,14 +2187,76 @@ void readInventoryAmmo(void* player, const std::string& targetAmmoId, InventoryA
+@@ -1850,14 +2200,76 @@ void readInventoryAmmo(void* player, const std::string& targetAmmoId, InventoryA
              }
          }
      }
@@ -3946,7 +3991,7 @@ index 3469227..2b4ca0d 100644
      void* prevCtx = tActiveUiCtx;
      const bool outerPass = (tRenderDepth == 0);
      ++tRenderDepth;
-@@ -1873,7 +2272,7 @@ void detourScreenViewRender(void* self, void* renderContext) {
+@@ -1873,7 +2285,7 @@ void detourScreenViewRender(void* self, void* renderContext) {
      tActiveUiCtx = prevCtx;
      --tRenderDepth;
  
@@ -3955,7 +4000,7 @@ index 3469227..2b4ca0d 100644
  
          std::unique_lock dispatchLock(gFrameDispatchMutex, std::try_to_lock);
          if (!dispatchLock.owns_lock()) return;
-@@ -1881,6 +2280,24 @@ void detourScreenViewRender(void* self, void* renderContext) {
+@@ -1881,6 +2293,24 @@ void detourScreenViewRender(void* self, void* renderContext) {
          bool inMenu = false;
          void* player = nullptr;
          const bool heldValid = readLiveHeldCarrier(renderContext, held, inMenu, player);
@@ -3980,7 +4025,7 @@ index 3469227..2b4ca0d 100644
          if (scriptBridge::hasWorldScript()) {
              scriptBridge::setLocalPlayer(player, readActorUniqueId(player));
          }
-@@ -1925,6 +2342,17 @@ void detourScreenViewRender(void* self, void* renderContext) {
+@@ -1925,6 +2355,17 @@ void detourScreenViewRender(void* self, void* renderContext) {
  
  }
  
@@ -3998,7 +4043,7 @@ index 3469227..2b4ca0d 100644
  AnchorReport EngineAnchors::probe() {
      mReport = AnchorReport{};
      PhdrMatch match{};
-@@ -1992,6 +2420,7 @@ void EngineAnchors::setCrawlState(bool overrideActive, bool gunHeld, bool crawli
+@@ -1992,6 +2433,7 @@ void EngineAnchors::setCrawlState(bool overrideActive, bool gunHeld, bool crawli
  void EngineAnchors::setInventoryAmmoQuery(std::string ammoId) {
      std::lock_guard lock(gInvQueryMutex);
      if (ammoId.empty()) gBoxAmmoCount = 0;
@@ -4007,7 +4052,7 @@ index 3469227..2b4ca0d 100644
  }
  
 diff --git a/src/game/EngineAnchors.hpp b/src/game/EngineAnchors.hpp
-index 1730184..ecd04cd 100644
+index 1730184..63f8683 100644
 --- a/src/game/EngineAnchors.hpp
 +++ b/src/game/EngineAnchors.hpp
 @@ -4,6 +4,7 @@
@@ -4031,7 +4076,7 @@ index 1730184..ecd04cd 100644
  struct AnchorReport {
      bool engineFound = false;
      bool buildIdMatched = false;
-@@ -119,4 +126,43 @@ bool getHoleWorldBasis(glm::mat4& worldBasis, glm::vec3& camPos);
+@@ -119,4 +126,44 @@ bool getHoleWorldBasis(glm::mat4& worldBasis, glm::vec3& camPos);
  
  }
  
@@ -4046,7 +4091,7 @@ index 1730184..ecd04cd 100644
 +
 +struct KillEvent {
 +    uint32_t seq = 0;
-+    bool headshot = false;
++    bool headshot = false, longshot = false;
 +    std::string killer, victim;
 +};
 +std::vector<KillEvent> readKillFeed(); // newest last
@@ -4065,6 +4110,7 @@ index 1730184..ecd04cd 100644
 +    std::vector<MiniMapDot> dots;
 +};
 +MiniMap readMiniMap();
++std::string miniMapNote(); // last status or error from the behavior pack
 +
 +struct PlayerCard {
 +    float health = 0.0f, maxHealth = 20.0f;
@@ -6722,7 +6768,7 @@ index ae02f94..47d5939 100644
          muzzle[3] = glm::vec4(0.17f, -0.13f, -0.6f, 1.0f);
          const bool hasMuzzle = asset.muzzleBone >= 0 && static_cast<size_t>(asset.muzzleBone) < boneFrame.world.size();
 diff --git a/src/render/HudOverlay.cpp b/src/render/HudOverlay.cpp
-index 43629c2..3adf09b 100644
+index 43629c2..e2ff563 100644
 --- a/src/render/HudOverlay.cpp
 +++ b/src/render/HudOverlay.cpp
 @@ -1,4 +1,7 @@
@@ -6872,7 +6918,7 @@ index 43629c2..3adf09b 100644
          releaseAllButtons();
          mInputEpoch.store(0,std::memory_order_release);
          force=true;
-@@ -1182,15 +1206,75 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
+@@ -1182,15 +1206,80 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
      const bool inLauncherEditor = snap.launcherHudEditor && hasSurf;
  
      if (!allowDraw && !snap.hudEditMode && !inLauncherEditor) {
@@ -6925,11 +6971,16 @@ index 43629c2..3adf09b 100644
 +    static int64_t xpSince = -100000;
 +    static int xpTotal = 0;
 +    static bool xpHead = false;
++    static int streak = 0;
++    static bool medalHead = false, medalLong = false;
 +    if (killFeedSeq() != seenKill) {
 +        for (auto& ev : readKillFeed()) {
 +            if (ev.seq <= seenKill) continue;
 +            seenKill = ev.seq;
 +            if (nowMs - xpSince > kXpMs) { xpTotal = 0; xpHead = false; } // quick kills add up
++            streak = nowMs - xpSince <= 4000 ? streak + 1 : 1;              // for multi-kill medals
++            medalHead = ev.headshot;
++            medalLong = ev.longshot;
 +            xpSince = nowMs;
 +            xpTotal += ev.headshot ? 150 : 100;
 +            xpHead = ev.headshot;
@@ -6949,7 +7000,7 @@ index 43629c2..3adf09b 100644
          clear();
          return;
      }
-@@ -1206,10 +1290,12 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
+@@ -1206,10 +1295,12 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
      const bool sizeChanged = measured && (std::fabs(surf.width - mLastSurfW) > 1.0f || std::fabs(surf.height - mLastSurfH) > 1.0f);
      const bool editorChanged = (inLauncherEditor != mLastLauncherHudEditor);
  
@@ -6963,7 +7014,7 @@ index 43629c2..3adf09b 100644
      mLastRevision = snap.revision;
      mLastPressedMask = pressedMask;
      mLastLauncherHudEditor = inLauncherEditor;
-@@ -1221,7 +1307,243 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
+@@ -1221,7 +1312,289 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
      std::vector<pl::modmenu::DrawCommand> cmds;
      cmds.reserve(160);
  
@@ -7059,9 +7110,24 @@ index 43629c2..3adf09b 100644
 +        static uint32_t seenMap = 0;
 +        static int64_t mapAt = -100000;
 +        if (miniMapSeq() != seenMap) { seenMap = miniMapSeq(); mapAt = nowMs; }
-+        if (!snap.minimapEnable || !hasSurf || nowMs - mapAt > 3000) return; // no data from this world
++        if (!snap.minimapEnable || !hasSurf) return;
 +        const MiniMap map = readMiniMap();
-+        if (!map.hasGrid) return;
++        const bool stale = nowMs - mapAt > 3000;
++        if (stale || !map.hasGrid) { // show why there is no map yet
++            const float k2 = std::clamp(sh / 720.0f, 0.60f, 2.20f);
++            const float box = sh * 0.27f, x = sw * 0.012f, y = sh * 0.075f;
++            cmds.push_back(makeRectFilled(x, y, box, box, 0x90000000u, 0.0f));
++            const std::string note = miniMapNote();
++            pushShadowText(cmds, x + 8.0f * k2, y + 20.0f * k2, "MAP", 13.0f * k2, 0xFFFFD23Cu, 0.0f, 1.0f);
++            pushShadowText(cmds, x + 8.0f * k2, y + 40.0f * k2,
++                           mapAt < 0 ? "no data from pack" : stale ? "data stopped" : "waiting for terrain",
++                           11.0f * k2, 0xFFFFFFFFu, 0.0f, 1.0f);
++            for (size_t at = 0, line = 0; at < note.size() && line < 6; at += 24, ++line) {
++                pushShadowText(cmds, x + 8.0f * k2, y + (60.0f + 16.0f * static_cast<float>(line)) * k2,
++                               note.substr(at, 24), 10.0f * k2, 0xFFFF8080u, 0.0f, 1.0f);
++            }
++            return;
++        }
 +
 +        const float k = std::clamp(sh / 720.0f, 0.60f, 2.20f);
 +        const float size = sh * 0.27f, left = sw * 0.012f, top = sh * 0.075f;
@@ -7197,17 +7263,48 @@ index 43629c2..3adf09b 100644
 +            char buf[24];
 +            std::snprintf(buf, sizeof(buf), "+%d XP", xpTotal);
 +            pushShadowText(cmds, x, sh * 0.5f + 7.0f * k, buf, 20.0f * k * pop, 0xFFFFFFFFu, 0.0f, 1.3f);
-+            if (xpHead) pushShadowText(cmds, x, sh * 0.5f + 26.0f * k, "HEADSHOT", 12.0f * k, 0xFFFFC83Du, 0.0f, 1.0f);
 +            scaleCmdAlpha(cmds, start, a);
 +        }
 +    };
 +
++    auto emitMedal = [&]() {
++        constexpr int64_t kMedalMs = 2200;
++        const float age = static_cast<float>(nowMs - xpSince);
++        if (!hasSurf || age < 0.0f || age >= static_cast<float>(kMedalMs)) return;
++        const char* title = streak >= 5 ? "RAMPAGE" : streak == 4 ? "MULTI KILL" : streak == 3 ? "TRIPLE KILL"
++                          : streak == 2 ? "DOUBLE KILL" : medalHead ? "HEADSHOT" : medalLong ? "LONGSHOT" : nullptr;
++        if (!title) return;
++        std::string extra;
++        if (streak >= 2 && medalHead) extra = "HEADSHOT";
++        if (medalLong && (streak >= 2 || medalHead)) extra += extra.empty() ? "LONGSHOT" : "  LONGSHOT";
++
++        const float k = std::clamp(sh / 720.0f, 0.60f, 2.20f);
++        const float in = std::clamp(age / 160.0f, 0.0f, 1.0f);
++        const float a = std::min(in, std::clamp((static_cast<float>(kMedalMs) - age) / 400.0f, 0.0f, 1.0f));
++        const float pop = 1.0f + 0.60f * (1.0f - in);
++        const float cx = sw * 0.5f, cy = sh * 0.27f;
++        const size_t start = cmds.size();
++        const float r = 17.0f * k * pop; // gold diamond with a white core
++        constexpr int kRows = 16;
++        for (int i = 0; i < kRows; ++i) {
++            const float t = (static_cast<float>(i) + 0.5f) / kRows * 2.0f - 1.0f;
++            const float half = r * (1.0f - std::fabs(t)), rowH = 2.0f * r / kRows;
++            cmds.push_back(makeRectFilled(cx - half, cy - r + rowH * static_cast<float>(i), half * 2.0f, rowH, 0xFFFFC83Du, 0.0f));
++            const float core = std::max(0.0f, half - r * 0.55f);
++            if (core > 0.0f) cmds.push_back(makeRectFilled(cx - core, cy - r + rowH * static_cast<float>(i), core * 2.0f, rowH, 0xFFFFFFFFu, 0.0f));
++        }
++        pushShadowText(cmds, cx, cy + 36.0f * k, title, 18.0f * k * pop, 0xFFFFFFFFu, -2.0f, 1.3f);
++        if (!extra.empty()) pushShadowText(cmds, cx, cy + 54.0f * k, extra, 11.0f * k, 0xFFFFC83Du, -2.0f, 1.0f);
++        scaleCmdAlpha(cmds, start, a);
++    };
++
      auto emitKillAndHitFeedback = [&]() {
 +        emitKillFeed();
++        emitMedal();
          const float cx = hasSurf ? (sw * 0.5f) : centerAnchor(0.0f);
          const float cy = hasSurf ? (sh * 0.5f) : centerAnchor(0.0f);
          if (snap.hitMarkerEnable && snap.hitMarkerAlpha > 0.005f) {
-@@ -1317,32 +1639,8 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
+@@ -1317,32 +1690,8 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
  
          {
              const size_t ammoStart = cmds.size();
@@ -7242,7 +7339,7 @@ index 43629c2..3adf09b 100644
              scaleCmdAlpha(cmds, ammoStart, snap.ammoHudOpacity);
          }
  
-@@ -1461,30 +1759,8 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
+@@ -1461,30 +1810,8 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
  
          {
              const size_t ammoStart = cmds.size();
@@ -7275,7 +7372,7 @@ index 43629c2..3adf09b 100644
              scaleCmdAlpha(cmds, ammoStart, snap.ammoHudOpacity);
          }
  
-@@ -1880,8 +2156,7 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
+@@ -1880,8 +2207,7 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
              const float ty = std::min(sh - th - 6.0f, fy + fh + 6.0f);
              cmds.push_back(makeRectFilled(tx, ty, tw, th,
                                            snap.workbenchNoticeOk ? 0xDD112B18u : 0xDD381214u, 4.0f));
@@ -7285,7 +7382,7 @@ index 43629c2..3adf09b 100644
              pushShadowText(cmds, tx + tw * 0.5f, ty + th * 0.68f,
                             truncStr(snap.workbenchNotice, 34), std::max(9.0f, 5.0f * u),
                             snap.workbenchNoticeOk ? 0xFFB9F6CAu : 0xFFFFCDD2u, -2.0f, 0.9f);
-@@ -1937,8 +2212,9 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
+@@ -1937,8 +2263,9 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
          hm.slots = lay.slots;
          hm.listBounds = lay.listBounds;
  
@@ -7297,7 +7394,7 @@ index 43629c2..3adf09b 100644
          pushShadowText(
              cmds,
              lay.closeBtn.x + lay.closeBtn.w * 0.5f,
-@@ -1957,9 +2233,8 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
+@@ -1957,9 +2284,8 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
              hm.hasUnloadGun = true;
              hm.unloadGunBtn = {lay.closeBtn.x + lay.closeBtn.w + 8.0f, lay.closeBtn.y, uw, lay.closeBtn.h};
              cmds.push_back(makeRectFilled(hm.unloadGunBtn.x, hm.unloadGunBtn.y, hm.unloadGunBtn.w, hm.unloadGunBtn.h,
@@ -7309,7 +7406,7 @@ index 43629c2..3adf09b 100644
              pushShadowText(
                  cmds,
                  hm.unloadGunBtn.x + hm.unloadGunBtn.w * 0.5f,
-@@ -1972,342 +2247,241 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
+@@ -1972,342 +2298,241 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
              );
          }
  
@@ -7844,7 +7941,7 @@ index 43629c2..3adf09b 100644
              );
          }
  
-@@ -2326,6 +2500,8 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
+@@ -2326,6 +2551,8 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
          return;
      }
  
@@ -7853,7 +7950,20 @@ index 43629c2..3adf09b 100644
      {
          std::lock_guard lock(mHitMutex);
          mHitMap.open = false;
-@@ -2355,14 +2531,8 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
+@@ -2351,18 +2578,21 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
+     const uint32_t resRgb = model::hud::reserveColor(snap.inventoryFeed, snap.infiniteAmmo);
+     const bool isEmpty = (curAmmo <= 0) || snap.overheated;
+ 
++    // low ammo: a quarter of the magazine or less
++    const bool countsAmmo = !dummyAmmo && !snap.inventoryFeed && !snap.hasHeat && capAmmo > 1;
++    const bool lowAmmo = countsAmmo && !snap.reloading && curAmmo <= std::max(1, capAmmo / 4);
++    if (lowAmmo && hasSurf) {
++        const float k = std::clamp(sh / 720.0f, 0.60f, 2.20f);
++        pushShadowText(cmds, sw * 0.5f, sh * 0.5f + 52.0f * k, curAmmo <= 0 ? "RELOAD" : "LOW AMMO", 14.0f * k,
++                       curAmmo <= 0 ? 0xFFFF4A3Cu : 0xFFFFB02Eu, -2.0f, 1.2f);
++    }
++
+     const float gs = gsPreview;
      const UiRect& ammoBox = ammoBoxPreview;
      const size_t ammoCmdStart = cmds.size();
  
@@ -7868,7 +7978,7 @@ index 43629c2..3adf09b 100644
  
      const float rightPad = std::clamp(sw * 0.016f, 12.0f, 26.0f);
      const float bottomPad = std::clamp(sh * 0.018f, 10.0f, 24.0f);
-@@ -2377,88 +2547,128 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
+@@ -2377,88 +2607,128 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
          return bottomAnchor(fromBottom);
      };
  
@@ -7970,7 +8080,7 @@ index 43629c2..3adf09b 100644
 +    for (const float cx : {0.0f, 173.0f})
 +        for (const float cy : {0.0f, 90.0f}) fill(cx, cy, 3.0f, 3.0f, 0xB0FFFFFFu);
 +
-+    label(126.0f, 30.0f, ammoStr, 24.0f, withAlpha(curRgb, 255), -1.0f);
++    label(126.0f, 30.0f, ammoStr, 24.0f, lowAmmo ? 0xFFFF4A3Cu : withAlpha(curRgb, 255), -1.0f);
 +    if (!resStr.empty()) label(138.0f, 30.0f, resStr, 13.0f, 0xFFB0B0B0u, 0.0f);
 +    const std::string modern = std::string("tacz.ui.modern.") +
 +        (snap.fireMode == "AUTO" ? "auto" : snap.fireMode == "BURST" ? "burst" : "semi");
@@ -7991,16 +8101,16 @@ index 43629c2..3adf09b 100644
 +    int dots = 0; // one yellow square per fitted attachment
 +    for (const auto& slot : snap.refitSlots) if (slot.installed) ++dots;
 +    for (int i = 0; i < dots; ++i) fill(277.0f - 11.0f * static_cast<float>(i), 15.0f, 7.0f, 7.0f, 0xFFFFC83Du);
- 
--    if (!snap.ammoImageId.empty()) {
--        cmds.push_back(makeImage(toX(gl.reserve.x + iconOffset), toY(gl.reserve.y + 0.5f),
--                                 16.f * gs, 16.f * gs, snap.ammoImageId, 0xFFFFFFFFu));
++
 +    fill(181.0f, 63.0f, 107.0f, 29.0f, 0x55000000u);
 +    if (!before.id.empty()) {
 +        label(189.0f, 83.0f, before.reserve, 14.0f, 0xFFFFFFFFu, 0.0f);
 +        icon(before.image, before.w, before.h, 232.0f, 65.0f, 52.0f, 25.0f, 0xC0FFFFFFu);
 +    }
-+
+ 
+-    if (!snap.ammoImageId.empty()) {
+-        cmds.push_back(makeImage(toX(gl.reserve.x + iconOffset), toY(gl.reserve.y + 0.5f),
+-                                 16.f * gs, 16.f * gs, snap.ammoImageId, 0xFFFFFFFFu));
 +    if (snap.hasHeat) {
 +        const float hp = std::clamp(snap.heatProgress, 0.0f, 1.0f);
 +        const uint32_t hRgb = model::heatHud::color(hp, snap.overheated, static_cast<int>(snap.revision & 0x3FFu));
@@ -8067,7 +8177,7 @@ index 43629c2..3adf09b 100644
      model::hud::CrosshairState cs{};
      cs.holding = true;
      cs.firstPerson = true;
-@@ -2478,6 +2688,9 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
+@@ -2478,6 +2748,9 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
      }
  
      emitKillAndHitFeedback();
