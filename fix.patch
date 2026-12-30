@@ -120,7 +120,7 @@ index 8428545..110bb0e 100644
 +    }
  }
 diff --git a/addon/tacz_bp/scripts/main.js b/addon/tacz_bp/scripts/main.js
-index a410ba9..dc2e447 100644
+index a410ba9..af84eb8 100644
 --- a/addon/tacz_bp/scripts/main.js
 +++ b/addon/tacz_bp/scripts/main.js
 @@ -11,7 +11,7 @@ import { ActionFormData, ModalFormData, FormCancelationReason } from "@minecraft
@@ -320,7 +320,7 @@ index a410ba9..dc2e447 100644
                      break;
                  }
              }
-@@ -1825,7 +1919,8 @@ function setOptions(player, flags, sound, target, reset) {
+@@ -1825,15 +1919,58 @@ function setOptions(player, flags, sound, target, reset) {
          hitMarkerEnable: !!(flags & 32), killAmountEnable: !!(flags & 64), thermalView: !!(flags & 128),
          soundAlertDistance: arg(sound, 0, 128, 64),
          targetSoundDistance: arg(target, 16, 256, 128),
@@ -330,8 +330,39 @@ index a410ba9..dc2e447 100644
      });
  }
  
-@@ -1834,6 +1929,18 @@ function applyNativeAction(player, [action, args, expectedHeld]) {
++// Attachment menu: everything vanilla is hidden; the mod's own attachment button stays.
++const hiddenHud = new Map(); // player id -> tick of the last "keep hidden" message
++
++function setVanillaHud(player, hide) {
++    try {
++        if (hide) {
++            if (!hiddenHud.has(player.id)) player.onScreenDisplay.setHudVisibility(MC.HudVisibility.Hide);
++            hiddenHud.set(player.id, system.currentTick);
++        } else {
++            player.onScreenDisplay.setHudVisibility(MC.HudVisibility.Reset);
++            hiddenHud.delete(player.id);
++        }
++    } catch {}
++}
++
++system.runInterval(() => {
++    for (const [id, tick] of hiddenHud) {
++        if (system.currentTick - tick <= 60) continue;
++        const player = world.getEntity(id);
++        if (isEntityValid(player)) setVanillaHud(player, false);
++        else hiddenHud.delete(id);
++    }
++}, 20);
++
++// never leave the HUD hidden after rejoining a world
++world.afterEvents.playerSpawn.subscribe(({ player, initialSpawn }) => {
++    if (initialSpawn) setVanillaHud(player, false);
++});
++
+ function applyNativeAction(player, [action, args, expectedHeld]) {
+     switch (action) {
          case "preferences": setOptions(player, ...args); return;
++        case "vanillahud": setVanillaHud(player, args[0] === true); return;
          case "craft": craftAtWorkbench(player, ...args); return;
          case "sling": toggleSling(player); return;
 +        case "uisound": try { player.playSound(args[0]); } catch {} return;
@@ -349,7 +380,7 @@ index a410ba9..dc2e447 100644
      }
      if (!expectedHeld) return;
      const [slot, gun, instance, session] = expectedHeld;
-@@ -1853,6 +1960,10 @@ function applyNativeAction(player, [action, args, expectedHeld]) {
+@@ -1853,6 +1990,10 @@ function applyNativeAction(player, [action, args, expectedHeld]) {
              if (profile.ammo) {
                  const stored = readAmmoBox(player)[itemForAmmo(profile.ammo)] || 0;
                  notifyNative(player, "box_" + stored + "_" + profile.ammo);
@@ -360,7 +391,7 @@ index a410ba9..dc2e447 100644
              }
              break;
          }
-@@ -1874,6 +1985,80 @@ function applyNativeAction(player, [action, args, expectedHeld]) {
+@@ -1874,6 +2015,80 @@ function applyNativeAction(player, [action, args, expectedHeld]) {
      }
  }
  
@@ -3851,7 +3882,7 @@ index 1730184..73431fd 100644
 +
  int copyHeatBlobs(float* out, int maxBlobs);
 diff --git a/src/game/GunRuntime.cpp b/src/game/GunRuntime.cpp
-index cb67985..496673a 100644
+index cb67985..cf52616 100644
 --- a/src/game/GunRuntime.cpp
 +++ b/src/game/GunRuntime.cpp
 @@ -1,3 +1,5 @@
@@ -4904,7 +4935,7 @@ index cb67985..496673a 100644
              const bool sent = queueGunActionLocked("stance", Json::array({stance, factor}));
              mSentStance = stance;
              mNextStanceSync = nowSeconds + (sent ? 0.4 : 0.05);
-@@ -3369,7 +3868,8 @@ void GunRuntime::tick(double nowSeconds) {
+@@ -3369,13 +3868,22 @@ void GunRuntime::tick(double nowSeconds) {
              (mConfig.creativeConsumeAmmo ? 16 : 0) |
              (mConfig.hitMarkerEnable ? 32 : 0) |
              (mConfig.killAmountEnable ? 64 : 0) |
@@ -4914,7 +4945,21 @@ index cb67985..496673a 100644
          mConfigSyncPending = !scriptBridge::queueAction(Json::array({"preferences", Json::array({
              flags, std::clamp(mConfig.soundAlertDistance, 0, 128),
              std::clamp(mConfig.targetSoundDistance, 16, 256),
-@@ -3384,7 +3884,9 @@ void GunRuntime::tick(double nowSeconds) {
+             std::clamp(mConfig.damageCounterResetSec, 1, 30)
+         })}));
+     }
++    // Hide the vanilla HUD while the attachment menu is open. Repeated each second as a
++    // heartbeat, so the pack can restore the HUD by itself if we stop sending.
++    if (mBridgeActive && (mRefitOpen != mVanillaHudHidden || (mRefitOpen && nowSeconds - mVanillaHudSentAt >= 1.0))) {
++        if (scriptBridge::queueAction(Json::array({"vanillahud", Json::array({mRefitOpen})}))) {
++            mVanillaHudHidden = mRefitOpen;
++            mVanillaHudSentAt = nowSeconds;
++        }
++    }
+     if (mLastTick < 0.0) mLastTick = nowSeconds;
+     const float dt = static_cast<float>(std::clamp(nowSeconds - mLastTick, 0.0, 0.2));
+     mLastTick = nowSeconds;
+@@ -3384,7 +3892,9 @@ void GunRuntime::tick(double nowSeconds) {
      bool changed = false;
  
      const float aimDur = std::max(0.04f, mEffStats.adsSeconds);
@@ -4925,7 +4970,7 @@ index cb67985..496673a 100644
  
      {
          const auto rSnap = mRefitView.advance(static_cast<int64_t>(nowSeconds * 1000.0));
-@@ -3688,6 +4190,18 @@ HudSnapshot GunRuntime::snapshot() const {
+@@ -3688,6 +4198,18 @@ HudSnapshot GunRuntime::snapshot() const {
      std::lock_guard lock(mMutex);
      HudSnapshot s;
      s.revision = mRevision;
@@ -4944,7 +4989,7 @@ index cb67985..496673a 100644
      s.hudVisible = mHudVisible;
      s.holdOnlyHud = mHoldOnlyHud;
      s.holdingGun = mHoldingGun;
-@@ -3730,6 +4244,9 @@ HudSnapshot GunRuntime::snapshot() const {
+@@ -3730,6 +4252,9 @@ HudSnapshot GunRuntime::snapshot() const {
  
      const int64_t nowMs = static_cast<int64_t>(((mLastTick >= 0.0) ? mLastTick : monotonicNow()) * 1000.0);
      s.hitMarkerEnable = mConfig.hitMarkerEnable;
@@ -4954,7 +4999,7 @@ index cb67985..496673a 100644
      if (mConfig.killAmountEnable) {
          const int64_t timeoutMs = model::killamount::durationMsFromSeconds(mConfig.killAmountDurationSec);
          const auto ks = mKillAmount.sample(nowMs, timeoutMs);
-@@ -4313,6 +4830,17 @@ void GunRuntime::uploadBuiltinUiImages() {
+@@ -4313,6 +4838,17 @@ void GunRuntime::uploadBuiltinUiImages() {
      loadAndRun("textures/hud/fire_mode_semi.png", [&](const stbi_uc* px, int w, int h) {
          uploadSubRect("tacz.ui.mode.semi", px, w, h, 0, 0, w, h, false);
      });
@@ -4972,7 +5017,7 @@ index cb67985..496673a 100644
      loadAndRun("textures/hud/heat_base.png", [&](const stbi_uc* px, int w, int h) {
          uploadSubRect("tacz.ui.heat_base", px, w, h, 0, 0, w, h, false);
      });
-@@ -4700,6 +5228,63 @@ int wbGroupOrder(std::string_view tableKey, std::string_view g) {
+@@ -4700,6 +5236,63 @@ int wbGroupOrder(std::string_view tableKey, std::string_view g) {
  
  }
  
@@ -5036,7 +5081,7 @@ index cb67985..496673a 100644
  std::string GunRuntime::ensureSlotImageUploadedLocked(const std::string& assetPath, const std::string& imgId) {
      if (assetPath.empty() || imgId.empty() || !mImageSink) return {};
      if (mImageDims.find(imgId) != mImageDims.end()) return imgId;
-@@ -4863,6 +5448,1018 @@ void GunRuntime::ensureWorkbenchCatalogLocked() {
+@@ -4863,6 +5456,1018 @@ void GunRuntime::ensureWorkbenchCatalogLocked() {
      mWbCatalogBuilt = true;
  }
  
@@ -6055,7 +6100,7 @@ index cb67985..496673a 100644
  int GunRuntime::countInventoryMatLocked(const CachedWbRecipe::Mat& m) const {
      int total = 0;
      for (const auto& id : m.itemIds) {
-@@ -5181,7 +6778,24 @@ void GunRuntime::workbenchCraftSelected() {
+@@ -5181,7 +6786,24 @@ void GunRuntime::workbenchCraftSelected() {
          return;
      }
  
@@ -6082,7 +6127,7 @@ index cb67985..496673a 100644
          mWbNoticeOk = false;
          mWbNoticeUntil = now + 2.2;
 diff --git a/src/game/GunRuntime.hpp b/src/game/GunRuntime.hpp
-index 8ec93a5..c18fc57 100644
+index 8ec93a5..487bd7f 100644
 --- a/src/game/GunRuntime.hpp
 +++ b/src/game/GunRuntime.hpp
 @@ -5,6 +5,7 @@
@@ -6159,7 +6204,7 @@ index 8ec93a5..c18fc57 100644
  
      int mAmmo = 0;
      int mMaxAmmo = 30;
-@@ -713,6 +736,10 @@ private:
+@@ -713,6 +736,12 @@ private:
      bool mOnGround = true;
      double mLastGroundedTime = 0.0;
      bool mKinValid = false;
@@ -6167,10 +6212,12 @@ index 8ec93a5..c18fc57 100644
 +    uint32_t mHudHitSeq = 0;
 +    uint32_t mHudKillSeq = 0;
 +    uint32_t mHudMapSeq = 0;
++    bool mVanillaHudHidden = false;
++    double mVanillaHudSentAt = -10.0;
      bool mFirstPerson = true;
      bool mThirdPersonViewValid = false;
      std::string mThirdPersonGunId;
-@@ -753,6 +780,7 @@ private:
+@@ -753,6 +782,7 @@ private:
      std::shared_ptr<const GunModelAsset> mCurrentModel;
      std::list<std::shared_ptr<GunModelAsset>> mModelLru;
      std::unordered_map<std::string, std::list<std::shared_ptr<GunModelAsset>>::iterator> mModelCache;
@@ -6178,7 +6225,7 @@ index 8ec93a5..c18fc57 100644
      animation::Pose mLatestPose;
      double mStartTime = -1.0;
      double mMuzzleShotTime = -10.0;
-@@ -798,9 +826,15 @@ private:
+@@ -798,9 +828,15 @@ private:
      };
  
      std::filesystem::path mLoadoutPath;
@@ -6194,7 +6241,7 @@ index 8ec93a5..c18fc57 100644
      std::string mOffhandAttachment;
      bool mHasScriptLoadout = false;
      int mHeldScriptSlot = -1;
-@@ -811,8 +845,13 @@ private:
+@@ -811,8 +847,13 @@ private:
      double mMuzzleSampleTime = -1.0;
      uint64_t mMuzzleSampleEpoch = 0;
      gun::AttachmentTagTable mAttTags;
@@ -6466,7 +6513,7 @@ index ae02f94..47d5939 100644
          muzzle[3] = glm::vec4(0.17f, -0.13f, -0.6f, 1.0f);
          const bool hasMuzzle = asset.muzzleBone >= 0 && static_cast<size_t>(asset.muzzleBone) < boneFrame.world.size();
 diff --git a/src/render/HudOverlay.cpp b/src/render/HudOverlay.cpp
-index 43629c2..22aa5ad 100644
+index 43629c2..853687e 100644
 --- a/src/render/HudOverlay.cpp
 +++ b/src/render/HudOverlay.cpp
 @@ -1,4 +1,6 @@
@@ -6978,7 +7025,7 @@ index 43629c2..22aa5ad 100644
              pushShadowText(
                  cmds,
                  hm.unloadGunBtn.x + hm.unloadGunBtn.w * 0.5f,
-@@ -1972,342 +2172,240 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
+@@ -1972,342 +2172,241 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
              );
          }
  
@@ -7161,6 +7208,7 @@ index 43629c2..22aa5ad 100644
 +            cmds.push_back(makeRectFilled(r.x, r.y, r.w, r.h, selected ? 0xD0000000u : (sl.allowed ? 0x90000000u : 0x50000000u), 2.0f));
 +            if (selected) pushFade(cmds, r.x, r.y, r.w, r.h, 0x9BE03Cu, 0xA0);
 +            else if (sl.installed) pushFade(cmds, r.x, r.y, r.w, r.h, 0x9BE03Cu, 0x55);
++            else if (sl.allowed) pushFade(cmds, r.x, r.y, r.w, r.h, 0xFFFFFFu, 0x60); // empty slot
  
 +            const float box = r.h * 0.72f, bx = r.x + r.h * 0.14f, by = r.y + r.h * 0.14f;
              if (sl.installed && !sl.iconImageId.empty()) {
@@ -7512,7 +7560,7 @@ index 43629c2..22aa5ad 100644
              );
          }
  
-@@ -2355,14 +2453,8 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
+@@ -2355,14 +2454,8 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
      const UiRect& ammoBox = ammoBoxPreview;
      const size_t ammoCmdStart = cmds.size();
  
@@ -7527,7 +7575,7 @@ index 43629c2..22aa5ad 100644
  
      const float rightPad = std::clamp(sw * 0.016f, 12.0f, 26.0f);
      const float bottomPad = std::clamp(sh * 0.018f, 10.0f, 24.0f);
-@@ -2377,88 +2469,128 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
+@@ -2377,88 +2470,128 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
          return bottomAnchor(fromBottom);
      };
  
@@ -7726,7 +7774,7 @@ index 43629c2..22aa5ad 100644
      model::hud::CrosshairState cs{};
      cs.holding = true;
      cs.firstPerson = true;
-@@ -2478,6 +2610,8 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
+@@ -2478,6 +2611,8 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
      }
  
      emitKillAndHitFeedback();
