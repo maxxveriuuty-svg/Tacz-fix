@@ -15,6 +15,46 @@ index e6aa71f..78fdd31 100644
      }
    }
  }
+diff --git a/addon/tacz_bp/manifest.json b/addon/tacz_bp/manifest.json
+index f5cdbe9..3e31984 100644
+--- a/addon/tacz_bp/manifest.json
++++ b/addon/tacz_bp/manifest.json
+@@ -7,7 +7,7 @@
+     "version": [
+       2,
+       1,
+-      1
++      4
+     ],
+     "min_engine_version": [
+       1,
+@@ -21,7 +21,7 @@
+       "version": [
+         2,
+         1,
+-        1
++        4
+       ]
+     },
+     {
+@@ -40,7 +40,7 @@
+       "version": [
+         2,
+         1,
+-        1
++        4
+       ]
+     },
+     {
+@@ -50,7 +50,7 @@
+       "version": [
+         2,
+         1,
+-        1
++        4
+       ],
+       "entry": "scripts/main.js"
+     }
 diff --git a/addon/tacz_bp/scripts/creative_ammo.js b/addon/tacz_bp/scripts/creative_ammo.js
 index 8428545..110bb0e 100644
 --- a/addon/tacz_bp/scripts/creative_ammo.js
@@ -120,7 +160,7 @@ index 8428545..110bb0e 100644
 +    }
  }
 diff --git a/addon/tacz_bp/scripts/main.js b/addon/tacz_bp/scripts/main.js
-index a410ba9..af84eb8 100644
+index a410ba9..a8ab84c 100644
 --- a/addon/tacz_bp/scripts/main.js
 +++ b/addon/tacz_bp/scripts/main.js
 @@ -11,7 +11,7 @@ import { ActionFormData, ModalFormData, FormCancelationReason } from "@minecraft
@@ -132,7 +172,7 @@ index a410ba9..af84eb8 100644
  import { updateHeldPresentation, forgetHeldPresentation, playGunAction, toggleSling, setGunStance, shotOrigin } from "./gun_presentation.js";
  import { hitTarget, registerTarget, toggleTarget } from "./target.js";
  
-@@ -337,15 +337,29 @@ function safeKnockback(entity, dirX, dirZ, horiz, vert) {
+@@ -337,15 +337,32 @@ function safeKnockback(entity, dirX, dirZ, horiz, vert) {
      }
  }
  
@@ -149,6 +189,9 @@ index a410ba9..af84eb8 100644
 +
 +function safeHitFeedback(shooter, headshot, killed, victim) {
      if (!isEntityValid(shooter)) return;
++    if (killed && victim) {
++        try { shooter.addExperience(headshot ? 150 : 100); } catch {}
++    }
 +    if (killed && victim && optionsFor(shooter).native) {
 +        const killer = String(shooter.name || "You").replace(/\|/g, "");
 +        notifyNative(shooter, `kf_${headshot ? 1 : 0}|${killer}|${victim}`);
@@ -164,7 +207,7 @@ index a410ba9..af84eb8 100644
          } else {
  
              shooter.playSound(headshot ? "tacz.head_hit" : "tacz.flesh_hit",
-@@ -420,6 +434,10 @@ function recordTargetHit(key, label, dim, hitPos, shooter, rawDmg, bullseye, hsM
+@@ -420,6 +437,10 @@ function recordTargetHit(key, label, dim, hitPos, shooter, rawDmg, bullseye, hsM
  
      const maxDist = Math.max(16, cfg.targetSoundDistance);
      const pitch = bullseye ? 1.28 + Math.random() * 0.12 : 0.90 + Math.random() * 0.15;
@@ -175,7 +218,7 @@ index a410ba9..af84eb8 100644
      if (isEntityValid(shooter) && dist <= maxDist) {
          const vol = Math.max(0.25, Math.min(1.0, 1.0 - (dist / (maxDist * 1.25))));
          try {
-@@ -437,7 +455,9 @@ function recordTargetHit(key, label, dim, hitPos, shooter, rawDmg, bullseye, hsM
+@@ -437,7 +458,9 @@ function recordTargetHit(key, label, dim, hitPos, shooter, rawDmg, bullseye, hsM
          const elapsedSec = Math.max(0.25, (nowTick - st.firstTick) * TICK_DT);
          const dps = st.hits > 1 ? (st.total / elapsedSec) : effDmg;
          const zone = bullseye ? "§6✦ BULLSEYE" : `§b◎ ${label}`;
@@ -186,7 +229,21 @@ index a410ba9..af84eb8 100644
              shooter,
              `${zone} §7(${dist.toFixed(1)}m) §8| §e+${effDmg.toFixed(1)} §8| §aΣ ${st.total.toFixed(1)} §7(${st.hits}x · ${dps.toFixed(1)} DPS)`
          );
-@@ -467,6 +487,7 @@ function applyBulletDamageNow(target, shooter, dmg, armorIgnore, headshot, hitPo
+@@ -463,10 +486,21 @@ function isDamageableTarget(target) {
+     return true;
+ }
+ 
++// Who a bullet may force damage onto: never creative/spectator players, and respect the PvP rule.
++function canForceDamage(target) {
++    if (target.typeId !== "minecraft:player") return true;
++    try {
++        const mode = target.getGameMode();
++        if (mode === MC.GameMode.Creative || mode === MC.GameMode.Spectator) return false;
++        return world.gameRules.pvp !== false;
++    } catch { return false; }
++}
++
+ function applyBulletDamageNow(target, shooter, dmg, armorIgnore, headshot, hitPos, dir, knockback, igniteEnt) {
      if (!isDamageableTarget(target) || dmg <= 0.01) return false;
  
      const hpBefore = readHealth(target);
@@ -194,7 +251,20 @@ index a410ba9..af84eb8 100644
      const wasAlive = hpBefore === null || hpBefore > 0;
      const validShooter = isEntityValid(shooter);
      const source = validShooter ? { damagingEntity: shooter } : {};
-@@ -524,7 +545,7 @@ function applyBulletDamageNow(target, shooter, dmg, armorIgnore, headshot, hitPo
+@@ -494,6 +528,12 @@ function applyBulletDamageNow(target, shooter, dmg, armorIgnore, headshot, hitPo
+         }
+     }
+ 
++    // Minecraft ignores normal damage for a moment after each hit, which made fast
++    // follow-up bullets do nothing. "override" damage is not blocked by that window.
++    if (!applied && wasAlive && isEntityValid(target) && canForceDamage(target)) {
++        try { applied = target.applyDamage(dmg, { cause: EntityDamageCause.override, ...source }); } catch {}
++    }
++
+     if (!applied) return false;
+ 
+     if (igniteEnt && isEntityValid(target)) {
+@@ -524,7 +564,7 @@ function applyBulletDamageNow(target, shooter, dmg, armorIgnore, headshot, hitPo
  
      }
  
@@ -203,7 +273,7 @@ index a410ba9..af84eb8 100644
      return true;
  }
  
-@@ -1353,9 +1374,14 @@ try {
+@@ -1353,9 +1393,14 @@ try {
                      handleAmmoBoxUse(e.source);
                  },
              });
@@ -219,7 +289,7 @@ index a410ba9..af84eb8 100644
                  },
              });
          } catch {
-@@ -1392,16 +1418,83 @@ try {
+@@ -1392,16 +1437,83 @@ try {
  
  }
  
@@ -263,24 +333,24 @@ index a410ba9..af84eb8 100644
 +            lastInteractTick.set(ev.source.id, now);
 +            try { ev.source?.onScreenDisplay?.setActionBar("§6[TaCZ] hook:itemUse"); } catch {}
 +            void selectedCreativeCaliber(ev.source, ev.itemStack, ammoIds);
-+        }
-+    });
-+} catch {
-+
-+}
-+
-+try {
-+    // DIAG47: using the box on a block fires itemUseOn, not itemUse.
-+    world.afterEvents.itemUseOn.subscribe((ev) => {
-+        if (ev.itemStack?.typeId === "tacz:creative_ammo") {
-+            try { ev.source?.onScreenDisplay?.setActionBar("§6[TaCZ] hook:itemUseOn"); } catch {}
-+            void selectedCreativeCaliber(ev.source, ev.itemStack, ammoIds);
          }
      });
  } catch {
  
  }
  
++try {
++    // DIAG47: using the box on a block fires itemUseOn, not itemUse.
++    world.afterEvents.itemUseOn.subscribe((ev) => {
++        if (ev.itemStack?.typeId === "tacz:creative_ammo") {
++            try { ev.source?.onScreenDisplay?.setActionBar("§6[TaCZ] hook:itemUseOn"); } catch {}
++            void selectedCreativeCaliber(ev.source, ev.itemStack, ammoIds);
++        }
++    });
++} catch {
++
++}
++
 +try {
 +    // DIAG49: last-resort picker trigger for builds where the use events
 +    // above do not fire for this item: watch the vanilla using-item state
@@ -303,7 +373,7 @@ index a410ba9..af84eb8 100644
  try {
      world.afterEvents.playerInteractWithEntity.subscribe((ev) => {
          const player = ev.player;
-@@ -1693,6 +1786,7 @@ function meleeWithGun(shooter, expected) {
+@@ -1693,6 +1805,7 @@ function meleeWithGun(shooter, expected) {
                      break;
                  }
                  const hpBefore = readHealth(ent);
@@ -311,7 +381,7 @@ index a410ba9..af84eb8 100644
                  let ok = ent.applyDamage(dmg, {
                      cause: EntityDamageCause.entityAttack,
                      damagingEntity: shooter,
-@@ -1708,7 +1802,7 @@ function meleeWithGun(shooter, expected) {
+@@ -1708,7 +1821,7 @@ function meleeWithGun(shooter, expected) {
                      const killed = !isEntityValid(ent) || (hpAfter !== null && hpAfter <= 0);
                      safeKnockback(ent, dir.x, dir.z, kb, 0.28);
                      safeParticle(dim, "minecraft:critical_hit_emitter", hpPos);
@@ -320,7 +390,7 @@ index a410ba9..af84eb8 100644
                      break;
                  }
              }
-@@ -1825,15 +1919,58 @@ function setOptions(player, flags, sound, target, reset) {
+@@ -1825,15 +1938,73 @@ function setOptions(player, flags, sound, target, reset) {
          hitMarkerEnable: !!(flags & 32), killAmountEnable: !!(flags & 64), thermalView: !!(flags & 128),
          soundAlertDistance: arg(sound, 0, 128, 64),
          targetSoundDistance: arg(target, 16, 256, 128),
@@ -331,23 +401,38 @@ index a410ba9..af84eb8 100644
  }
  
 +// Attachment menu: everything vanilla is hidden; the mod's own attachment button stays.
-+const hiddenHud = new Map(); // player id -> tick of the last "keep hidden" message
++const hiddenHud = new Map(); // player id -> what is hidden, and when we last heard from the mod
 +
-+function setVanillaHud(player, hide) {
++// refit: hide everything. card: hide only the health bar, our player card shows it instead.
++function setVanillaHud(player, refit, card = false) {
 +    try {
-+        if (hide) {
-+            if (!hiddenHud.has(player.id)) player.onScreenDisplay.setHudVisibility(MC.HudVisibility.Hide);
-+            hiddenHud.set(player.id, system.currentTick);
-+        } else {
-+            player.onScreenDisplay.setHudVisibility(MC.HudVisibility.Reset);
-+            hiddenHud.delete(player.id);
++        const state = hiddenHud.get(player.id);
++        if (!state || state.refit !== refit || state.card !== card) {
++            const hud = player.onScreenDisplay;
++            hud.setHudVisibility(MC.HudVisibility.Reset);
++            if (refit) hud.setHudVisibility(MC.HudVisibility.Hide);
++            else if (card) hud.setHudVisibility(MC.HudVisibility.Hide, [MC.HudElement.Health]);
 +        }
++        if (refit || card) hiddenHud.set(player.id, { refit, card, tick: system.currentTick });
++        else hiddenHud.delete(player.id);
 +    } catch {}
 +}
 +
++// health for the player card
 +system.runInterval(() => {
-+    for (const [id, tick] of hiddenHud) {
-+        if (system.currentTick - tick <= 60) continue;
++    for (const id of optionsByPlayer.keys()) {
++        const player = world.getEntity(id);
++        if (!isEntityValid(player)) continue;
++        try {
++            const hp = player.getComponent("minecraft:health");
++            notifyNative(player, `hp_${hp.currentValue.toFixed(1)}|${hp.effectiveMax.toFixed(0)}|${String(player.name).replace(/\|/g, "")}`);
++        } catch {}
++    }
++}, 4);
++
++system.runInterval(() => {
++    for (const [id, state] of hiddenHud) {
++        if (system.currentTick - state.tick <= 60) continue;
 +        const player = world.getEntity(id);
 +        if (isEntityValid(player)) setVanillaHud(player, false);
 +        else hiddenHud.delete(id);
@@ -362,7 +447,7 @@ index a410ba9..af84eb8 100644
  function applyNativeAction(player, [action, args, expectedHeld]) {
      switch (action) {
          case "preferences": setOptions(player, ...args); return;
-+        case "vanillahud": setVanillaHud(player, args[0] === true); return;
++        case "vanillahud": setVanillaHud(player, args[0] === true, args[1] === true); return;
          case "craft": craftAtWorkbench(player, ...args); return;
          case "sling": toggleSling(player); return;
 +        case "uisound": try { player.playSound(args[0]); } catch {} return;
@@ -380,7 +465,7 @@ index a410ba9..af84eb8 100644
      }
      if (!expectedHeld) return;
      const [slot, gun, instance, session] = expectedHeld;
-@@ -1853,6 +1990,10 @@ function applyNativeAction(player, [action, args, expectedHeld]) {
+@@ -1853,6 +2024,10 @@ function applyNativeAction(player, [action, args, expectedHeld]) {
              if (profile.ammo) {
                  const stored = readAmmoBox(player)[itemForAmmo(profile.ammo)] || 0;
                  notifyNative(player, "box_" + stored + "_" + profile.ammo);
@@ -391,7 +476,7 @@ index a410ba9..af84eb8 100644
              }
              break;
          }
-@@ -1874,6 +2015,80 @@ function applyNativeAction(player, [action, args, expectedHeld]) {
+@@ -1874,6 +2049,80 @@ function applyNativeAction(player, [action, args, expectedHeld]) {
      }
  }
  
@@ -472,6 +557,28 @@ index a410ba9..af84eb8 100644
  if (typeof nativeBridge === "function") system.runInterval(() => {
      const pending = nativeBridge();
      if (typeof pending !== "string") return;
+diff --git a/addon/tacz_rp/manifest.json b/addon/tacz_rp/manifest.json
+index 403dd4d..18c8ed1 100644
+--- a/addon/tacz_rp/manifest.json
++++ b/addon/tacz_rp/manifest.json
+@@ -7,7 +7,7 @@
+     "version": [
+       2,
+       1,
+-      1
++      4
+     ],
+     "min_engine_version": [
+       1,
+@@ -22,7 +22,7 @@
+       "version": [
+         2,
+         1,
+-        1
++        4
+       ]
+     }
+   ],
 diff --git a/addon/tacz_rp/sounds/modernhud/armor_hit.ogg b/addon/tacz_rp/sounds/modernhud/armor_hit.ogg
 new file mode 100644
 index 0000000000000000000000000000000000000000000000000000000000000000..593e2a2dc8c98978d203c854911f26babbcdbca1cf748de0a2a9e3aaf984ee1a
@@ -2149,145 +2256,161 @@ HcmV?d00001
 
 diff --git a/addon/tacz_rp/sounds/modernhud/xp_kill.ogg b/addon/tacz_rp/sounds/modernhud/xp_kill.ogg
 new file mode 100644
-index 0000000000000000000000000000000000000000000000000000000000000000..b2ce4ae3a7b3b7d7fa5ded9e4a65bcd92c8122444a8e53b9d2b04806d2a20810
+index 0000000000000000000000000000000000000000000000000000000000000000..0a743e425b80e4ee4f7a36ed1e18dd95de0a43b33bfc50999b1fea1c113d13ff
 GIT binary patch
-literal 7876
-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
-LKmu%&l+^zNqUHjS
+literal 8888
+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
 
 literal 0
 HcmV?d00001
@@ -2362,8 +2485,34 @@ index 0000000..b7ef989
 +The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
 +
 +THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+diff --git a/manifest.json b/manifest.json
+index af6d00e..1d1a3ad 100644
+--- a/manifest.json
++++ b/manifest.json
+@@ -1,7 +1,7 @@
+ {
+   "type": "preload-native",
+   "name": "TaCZ Bedrock Android",
+-  "version": "2.1.1",
++  "version": "2.1.4",
+   "author": "Rosa, MrPokeG, ZXW & Kaalu",
+   "entry": "libtacz_bedrock.so",
+   "minecraft_versions": [
+diff --git a/scripts/package.py b/scripts/package.py
+index d3ac5da..1e7fcbe 100644
+--- a/scripts/package.py
++++ b/scripts/package.py
+@@ -9,7 +9,7 @@ from gunpacks import PackCatalog, read_jsonc, read_pack
+ 
+ ROOT = Path(__file__).resolve().parents[1]
+ DIST = ROOT / "dist"
+-VERSION = "2.1.1"
++VERSION = "2.1.4"
+ NATIVE_PACK = ROOT / "addon/tacz_rp/gunpacks/tacz_default_gun.zip"
+ PRESETS = {"Light": 2, "Medium": 5, "Heavy": None}
+ 
 diff --git a/src/core/Main.cpp b/src/core/Main.cpp
-index 834db7f..60b9f6b 100644
+index 834db7f..77071c1 100644
 --- a/src/core/Main.cpp
 +++ b/src/core/Main.cpp
 @@ -1,7 +1,9 @@
@@ -2376,7 +2525,15 @@ index 834db7f..60b9f6b 100644
  #include <filesystem>
  #include <deque>
  #include <functional>
-@@ -418,21 +420,596 @@ void pushCreativeTabCatalog(ModState& mod) {
+@@ -26,6 +28,7 @@
+ #include "GunRenderer3D.hpp"
+ #include "GunRuntime.hpp"
+ #include "HudOverlay.hpp"
++#include "PlayerFace.hpp"
+ #include "TouchControls.hpp"
+ 
+ extern "C" typedef struct PLModInfo {
+@@ -418,21 +421,596 @@ void pushCreativeTabCatalog(ModState& mod) {
      (void)mod.creativeTabs.trySync();
  }
  
@@ -2975,7 +3132,7 @@ index 834db7f..60b9f6b 100644
      );
      mod.dirty.store(true, std::memory_order_relaxed);
      auto snap = mod.runtime.snapshot(); snap.inputEpoch=mod.inputs.epoch();
-@@ -476,14 +1053,52 @@ void onGameRenderFrame(
+@@ -476,14 +1054,52 @@ void onGameRenderFrame(
  ) {
      if (!gMod || !gMod->active.load(std::memory_order_acquire)) return;
      const double now = monotonicNow();
@@ -3029,7 +3186,7 @@ index 834db7f..60b9f6b 100644
          gMod->lastTabsRetrySec = now;
          (void)gMod->creativeTabs.trySync();
      }
-@@ -492,8 +1107,8 @@ void onGameRenderFrame(
+@@ -492,8 +1108,8 @@ void onGameRenderFrame(
          gMod->runtime.queueServerConfigSync();
      }
      if (heldValid) {
@@ -3040,7 +3197,7 @@ index 834db7f..60b9f6b 100644
          if (invAmmo.valid) {
              gMod->runtime.syncInventoryAmmo(invAmmo);
          }
-@@ -523,7 +1138,7 @@ void onGameRenderFrame(
+@@ -523,7 +1139,7 @@ void onGameRenderFrame(
      };
      auto domain = [](int ctx) { return ctx==3 ? InputDomain::Workbench :
                                        ctx==2 ? InputDomain::Refit : InputDomain::Gameplay; };
@@ -3049,7 +3206,7 @@ index 834db7f..60b9f6b 100644
      auto refreshSession = [&]() {
          const int ctx=context();
          if (ctx!=gMod->lastInputContext || gunKey!=gMod->lastInputGun) {
-@@ -587,6 +1202,110 @@ void onGameRenderFrame(
+@@ -587,6 +1203,110 @@ void onGameRenderFrame(
              gMod->dirty.store(true, std::memory_order_relaxed);
          }
  
@@ -3160,7 +3317,7 @@ index 834db7f..60b9f6b 100644
          const auto hf = gMod->anchors.consumeHitFeedback();
          if (hf.any()) {
              for (uint32_t i = 0; i < hf.hits; ++i) gMod->runtime.recordHitFeedback(false, false, now);
-@@ -610,6 +1329,21 @@ void onGameRenderFrame(
+@@ -610,6 +1330,21 @@ void onGameRenderFrame(
      const auto snap = buildTelemetrySnapshot(*gMod);
  
      const bool allowDraw = heldValid && !inMenu;
@@ -3182,7 +3339,7 @@ index 834db7f..60b9f6b 100644
      gMod->hud.render(snap, force, allowDraw);
  }
  
-@@ -631,6 +1365,19 @@ static bool dispatchTaCZTouch(int action, int pointerId, float x, float y) {
+@@ -631,6 +1366,19 @@ static bool dispatchTaCZTouch(int action, int pointerId, float x, float y) {
      }
      const bool editing = gMod->localHudEditor.load(std::memory_order_relaxed);
      if (!editing && (gMod->inMenu.load(std::memory_order_relaxed) || !gMod->inWorld.load(std::memory_order_relaxed))) {
@@ -3202,6 +3359,14 @@ index 834db7f..60b9f6b 100644
          return false;
      }
      tacz::android::RefitTouchAction act{};
+@@ -985,6 +1733,7 @@ bool PLMod_Enable() {
+         },
+         [](int width, int height, std::vector<uint8_t> rgba) {
+             if (!gMod) return;
++            tacz::android::playerface::publish(width, height, rgba);
+             gMod->renderer3d.setPlayerSkin(width, height, std::move(rgba));
+         },
+         [](const tacz::android::EngineAnchors::ThirdPersonItemView& view) -> bool {
 diff --git a/src/game/CreativeTabsBridge.cpp b/src/game/CreativeTabsBridge.cpp
 index 88b9c9e..3a05294 100644
 --- a/src/game/CreativeTabsBridge.cpp
@@ -3248,7 +3413,7 @@ index c49c277..185bf47 100644
      const void* mApi = nullptr;
      uint64_t mProvider = 0;
 diff --git a/src/game/EngineAnchors.cpp b/src/game/EngineAnchors.cpp
-index 3469227..499f716 100644
+index 3469227..2b4ca0d 100644
 --- a/src/game/EngineAnchors.cpp
 +++ b/src/game/EngineAnchors.cpp
 @@ -2,6 +2,7 @@
@@ -3259,7 +3424,7 @@ index 3469227..499f716 100644
  #include <nlohmann/json.hpp>
  
  #include <algorithm>
-@@ -65,6 +66,34 @@ int copyHeatBlobs(float* out, int maxBlobs) {
+@@ -65,6 +66,44 @@ int copyHeatBlobs(float* out, int maxBlobs) {
      return count;
  }
  
@@ -3270,6 +3435,9 @@ index 3469227..499f716 100644
 +std::mutex gMiniMapMutex;
 +MiniMap gMiniMap;
 +std::atomic<uint32_t> gMiniMapSeq{0};
++std::mutex gPlayerCardMutex;
++PlayerCard gPlayerCard;
++std::atomic<uint32_t> gPlayerCardSeq{0};
 +static TargetHit gTargetHit;
 +
 +std::vector<KillEvent> readKillFeed() {
@@ -3286,6 +3454,13 @@ index 3469227..499f716 100644
 +
 +uint32_t miniMapSeq() { return gMiniMapSeq.load(); }
 +
++PlayerCard readPlayerCard() {
++    std::lock_guard lock(gPlayerCardMutex);
++    return gPlayerCard;
++}
++
++uint32_t playerCardSeq() { return gPlayerCardSeq.load(); }
++
 +TargetHit readTargetHit() {
 +    std::lock_guard lock(gTargetHitMutex);
 +    return gTargetHit;
@@ -3294,7 +3469,7 @@ index 3469227..499f716 100644
  namespace tacz::android {
  namespace {
  
-@@ -250,6 +279,28 @@ bool readLibcxxString(const void* strAddr, std::string_view& out, size_t maxLen
+@@ -250,6 +289,28 @@ bool readLibcxxString(const void* strAddr, std::string_view& out, size_t maxLen
      return true;
  }
  
@@ -3323,7 +3498,7 @@ index 3469227..499f716 100644
  const std::byte* findCompoundNode(const void* compound, std::string_view key) {
      if (!isSafePtr(compound)) return nullptr;
      const auto* base = reinterpret_cast<const std::byte*>(compound);
-@@ -499,6 +550,20 @@ void* gRenderLevelPrepTarget = nullptr;
+@@ -499,6 +560,20 @@ void* gRenderLevelPrepTarget = nullptr;
  RenderLevelPrepFn gOrigRenderLevelPrep = nullptr;
  void* gInGameRenderTarget = nullptr;
  InGameRenderFn gOrigInGameRender = nullptr;
@@ -3344,7 +3519,7 @@ index 3469227..499f716 100644
  void* gTickPlayerBboxTarget = nullptr;
  TickPlayerBboxFn gOrigTickPlayerBbox = nullptr;
  
-@@ -785,6 +850,21 @@ void detourRenderItem(
+@@ -785,6 +860,21 @@ void detourRenderItem(
      void* self, void* renderContext, void* entity, const void* item,
      bool posAndRotSetByJSON, uint8_t itemFlags, bool useMatrixAsIs, bool renderingMainHand
  ) {
@@ -3366,7 +3541,7 @@ index 3469227..499f716 100644
      if (isThirdPersonWorldFlags(itemFlags) && hasDropVisual(entity)) return;
      auto nativeDraw = [&]() {
          if (gOrigRenderItem) {
-@@ -801,23 +881,122 @@ void detourRenderItem(
+@@ -801,23 +891,122 @@ void detourRenderItem(
      }
  
      if (!gThirdPersonItemCb || !isThirdPersonWorldFlags(itemFlags) || !renderingMainHand) {
@@ -3489,7 +3664,7 @@ index 3469227..499f716 100644
          nativeDraw();
          return;
      }
-@@ -829,6 +1008,7 @@ void detourRenderItem(
+@@ -829,6 +1018,7 @@ void detourRenderItem(
  
      bool suppress = false;
      try {
@@ -3497,7 +3672,7 @@ index 3469227..499f716 100644
          suppress = gThirdPersonItemCb(view);
      } catch (...) {
          suppress = false;
-@@ -952,6 +1132,11 @@ std::mutex gInvQueryMutex;
+@@ -952,6 +1142,11 @@ std::mutex gInvQueryMutex;
  std::string gInvAmmoQuery;
  std::string gBoxAmmoId;
  int gBoxAmmoCount = 0;
@@ -3509,7 +3684,7 @@ index 3469227..499f716 100644
  std::atomic<bool> gLoggedFirstHeld{false};
  std::atomic<bool> gLoggedFirstIcon{false};
  std::atomic<uint64_t> gIconCalls{0};
-@@ -970,6 +1155,88 @@ bool receiveScriptSignal(std::string_view signal) {
+@@ -970,6 +1165,100 @@ bool receiveScriptSignal(std::string_view signal) {
      if (signal == "wb_open_gun") gPendingWorkbenchKind.store(1, std::memory_order_release);
      else if (signal == "wb_open_ammo") gPendingWorkbenchKind.store(2, std::memory_order_release);
      else if (signal == "wb_open_att") gPendingWorkbenchKind.store(3, std::memory_order_release);
@@ -3579,6 +3754,18 @@ index 3469227..499f716 100644
 +        gMiniMap.dots = std::move(dots);
 +        gMiniMapSeq.fetch_add(1);
 +    }
++    else if (signal.starts_with("hp_")) {
++        // hp_<health>|<max>|<name>
++        const std::string text(signal.substr(3));
++        float health = 0.0f, max = 0.0f;
++        int at = 0;
++        if (std::sscanf(text.c_str(), "%f|%f|%n", &health, &max, &at) != 2 || at <= 0 || max <= 0.0f) return false;
++        std::lock_guard lock(gPlayerCardMutex);
++        gPlayerCard.health = health;
++        gPlayerCard.maxHealth = max;
++        gPlayerCard.name = text.substr(static_cast<size_t>(at));
++        gPlayerCardSeq.fetch_add(1);
++    }
 +    else if (signal.starts_with("kf_")) {
 +        // kf_<headshot>|<killer>|<victim>
 +        const auto text = signal.substr(3);
@@ -3598,7 +3785,7 @@ index 3469227..499f716 100644
      else if (signal.starts_with("box_")) {
          const auto sep = signal.find('_', 4);
          if (sep == std::string_view::npos || sep + 1 >= signal.size()) return false;
-@@ -981,6 +1248,29 @@ bool receiveScriptSignal(std::string_view signal) {
+@@ -981,6 +1270,29 @@ bool receiveScriptSignal(std::string_view signal) {
          gBoxAmmoId = signal.substr(sep + 1);
          gBoxAmmoCount = count;
      }
@@ -3628,7 +3815,7 @@ index 3469227..499f716 100644
      else if (signal == "hf_count") gPendingHfCountedKills.fetch_add(1, std::memory_order_relaxed);
      else if (signal.starts_with("heat_batch_")) publishHeat(signal.data() + sizeof("heat_batch_") - 1);
      else if (signal.starts_with("drop_batch_")) publishDropVisuals(signal.substr(sizeof("drop_batch_") - 1));
-@@ -1230,6 +1520,7 @@ void detourRenderLevelPrep(void* screen, void* screenCtx, void* levelRenderer, v
+@@ -1230,6 +1542,7 @@ void detourRenderLevelPrep(void* screen, void* screenCtx, void* levelRenderer, v
  
  void detourInGameRender(void* screen, void* screenCtx, void* frame) {
      CameraRenderScope scope;
@@ -3636,7 +3823,7 @@ index 3469227..499f716 100644
      if (gOrigInGameRender) gOrigInGameRender(screen, screenCtx, frame);
  }
  
-@@ -1715,6 +2006,30 @@ void readPlayerKinematics(void* player, PlayerKinematics& out) {
+@@ -1715,6 +2028,30 @@ void readPlayerKinematics(void* player, PlayerKinematics& out) {
      gLocalPosValid.store(true, std::memory_order_relaxed);
  }
  
@@ -3667,7 +3854,7 @@ index 3469227..499f716 100644
  void readInventoryAmmo(void* player, const std::string& targetAmmoId, InventoryAmmoState& out) {
      out = InventoryAmmoState{};
  
-@@ -1784,9 +2099,9 @@ void readInventoryAmmo(void* player, const std::string& targetAmmoId, InventoryA
+@@ -1784,9 +2121,9 @@ void readInventoryAmmo(void* player, const std::string& targetAmmoId, InventoryA
                  const void* data = nullptr;
                  std::memcpy(&data, sb + kItemStackUserDataOffset, sizeof(data));
                  std::string caliber;
@@ -3680,7 +3867,7 @@ index 3469227..499f716 100644
                  }
              }
              continue;
-@@ -1850,14 +2165,76 @@ void readInventoryAmmo(void* player, const std::string& targetAmmoId, InventoryA
+@@ -1850,14 +2187,76 @@ void readInventoryAmmo(void* player, const std::string& targetAmmoId, InventoryA
              }
          }
      }
@@ -3759,7 +3946,7 @@ index 3469227..499f716 100644
      void* prevCtx = tActiveUiCtx;
      const bool outerPass = (tRenderDepth == 0);
      ++tRenderDepth;
-@@ -1873,7 +2250,7 @@ void detourScreenViewRender(void* self, void* renderContext) {
+@@ -1873,7 +2272,7 @@ void detourScreenViewRender(void* self, void* renderContext) {
      tActiveUiCtx = prevCtx;
      --tRenderDepth;
  
@@ -3768,7 +3955,7 @@ index 3469227..499f716 100644
  
          std::unique_lock dispatchLock(gFrameDispatchMutex, std::try_to_lock);
          if (!dispatchLock.owns_lock()) return;
-@@ -1881,6 +2258,24 @@ void detourScreenViewRender(void* self, void* renderContext) {
+@@ -1881,6 +2280,24 @@ void detourScreenViewRender(void* self, void* renderContext) {
          bool inMenu = false;
          void* player = nullptr;
          const bool heldValid = readLiveHeldCarrier(renderContext, held, inMenu, player);
@@ -3793,7 +3980,7 @@ index 3469227..499f716 100644
          if (scriptBridge::hasWorldScript()) {
              scriptBridge::setLocalPlayer(player, readActorUniqueId(player));
          }
-@@ -1925,6 +2320,17 @@ void detourScreenViewRender(void* self, void* renderContext) {
+@@ -1925,6 +2342,17 @@ void detourScreenViewRender(void* self, void* renderContext) {
  
  }
  
@@ -3811,7 +3998,7 @@ index 3469227..499f716 100644
  AnchorReport EngineAnchors::probe() {
      mReport = AnchorReport{};
      PhdrMatch match{};
-@@ -1992,6 +2398,7 @@ void EngineAnchors::setCrawlState(bool overrideActive, bool gunHeld, bool crawli
+@@ -1992,6 +2420,7 @@ void EngineAnchors::setCrawlState(bool overrideActive, bool gunHeld, bool crawli
  void EngineAnchors::setInventoryAmmoQuery(std::string ammoId) {
      std::lock_guard lock(gInvQueryMutex);
      if (ammoId.empty()) gBoxAmmoCount = 0;
@@ -3820,7 +4007,7 @@ index 3469227..499f716 100644
  }
  
 diff --git a/src/game/EngineAnchors.hpp b/src/game/EngineAnchors.hpp
-index 1730184..73431fd 100644
+index 1730184..ecd04cd 100644
 --- a/src/game/EngineAnchors.hpp
 +++ b/src/game/EngineAnchors.hpp
 @@ -4,6 +4,7 @@
@@ -3844,7 +4031,7 @@ index 1730184..73431fd 100644
  struct AnchorReport {
      bool engineFound = false;
      bool buildIdMatched = false;
-@@ -119,4 +126,36 @@ bool getHoleWorldBasis(glm::mat4& worldBasis, glm::vec3& camPos);
+@@ -119,4 +126,43 @@ bool getHoleWorldBasis(glm::mat4& worldBasis, glm::vec3& camPos);
  
  }
  
@@ -3878,11 +4065,18 @@ index 1730184..73431fd 100644
 +    std::vector<MiniMapDot> dots;
 +};
 +MiniMap readMiniMap();
++
++struct PlayerCard {
++    float health = 0.0f, maxHealth = 20.0f;
++    std::string name;
++};
++PlayerCard readPlayerCard();
++uint32_t playerCardSeq();
 +uint32_t miniMapSeq();
 +
  int copyHeatBlobs(float* out, int maxBlobs);
 diff --git a/src/game/GunRuntime.cpp b/src/game/GunRuntime.cpp
-index cb67985..cf52616 100644
+index cb67985..66ddf29 100644
 --- a/src/game/GunRuntime.cpp
 +++ b/src/game/GunRuntime.cpp
 @@ -1,3 +1,5 @@
@@ -4064,7 +4258,7 @@ index cb67985..cf52616 100644
  void GunRuntime::setAdsFovZoomEnabled(bool enabled) {
      std::lock_guard lock(mMutex);
      mAdsFovZoomEnabled = enabled;
-@@ -477,6 +598,22 @@ void GunRuntime::syncPlayerKinematics(const PlayerKinematics& kin, double nowSec
+@@ -477,6 +598,26 @@ void GunRuntime::syncPlayerKinematics(const PlayerKinematics& kin, double nowSec
      if (std::isfinite(kin.pitchDeg) && std::isfinite(kin.yawDeg)) {
          mShotPitch = kin.pitchDeg;
          mShotYaw = std::remainder(kin.yawDeg, 360.0f);
@@ -4074,6 +4268,10 @@ index cb67985..cf52616 100644
 +        }
 +        if (const uint32_t seq = miniMapSeq(); seq != mHudMapSeq) {
 +            mHudMapSeq = seq;
++            ++mRevision;
++        }
++        if (const uint32_t seq = playerCardSeq(); seq != mHudCardSeq) {
++            mHudCardSeq = seq;
 +            ++mRevision;
 +        }
 +        if (const uint32_t seq = killFeedSeq(); seq != mHudKillSeq) {
@@ -4087,7 +4285,7 @@ index cb67985..cf52616 100644
          if (!mHasTurnAngles || mLastTurnTime < 0.0) {
              mViewTurnBob.initialize(kin.pitchDeg, kin.yawDeg);
              mHasTurnAngles = true;
-@@ -735,6 +872,10 @@ void GunRuntime::syncInventoryAmmo(const InventoryAmmoState& inv) {
+@@ -735,6 +876,10 @@ void GunRuntime::syncInventoryAmmo(const InventoryAmmoState& inv) {
      } else if (prevEff != effectiveInventoryAmmoLocked() || inv.creativeBox != prevCreative) {
          mRevision++;
      }
@@ -4098,7 +4296,7 @@ index cb67985..cf52616 100644
  }
  
  std::string GunRuntime::desiredInventoryAmmoId() const {
-@@ -808,7 +949,8 @@ void GunRuntime::setConfig(const AndroidTaczConfig& cfg) {
+@@ -808,7 +953,8 @@ void GunRuntime::setConfig(const AndroidTaczConfig& cfg) {
          mConfig.targetSoundDistance != cfg.targetSoundDistance ||
          mConfig.damageCounterResetSec != cfg.damageCounterResetSec ||
          mConfig.hitMarkerEnable != cfg.hitMarkerEnable ||
@@ -4108,7 +4306,7 @@ index cb67985..cf52616 100644
      mConfig = cfg;
      mAimToggleMode = !cfg.holdToAim;
      if (!cfg.enableCrawl && mCrawlRequested) {
-@@ -955,12 +1097,15 @@ void GunRuntime::ensureModelAssetLocked(const pack::ResourceId& displayId, const
+@@ -955,12 +1101,15 @@ void GunRuntime::ensureModelAssetLocked(const pack::ResourceId& displayId, const
          mCurrentModel = *it->second;
          return;
      }
@@ -4124,7 +4322,7 @@ index cb67985..cf52616 100644
          return;
      }
  
-@@ -968,6 +1113,8 @@ void GunRuntime::ensureModelAssetLocked(const pack::ResourceId& displayId, const
+@@ -968,6 +1117,8 @@ void GunRuntime::ensureModelAssetLocked(const pack::ResourceId& displayId, const
      auto texBytes = mRegistry.readFile(texPath);
      if (!texBytes || texBytes->empty()) {
          logWarn("[model] Missing gun texture: " + texPath);
@@ -4133,7 +4331,7 @@ index cb67985..cf52616 100644
          return;
      }
  
-@@ -980,6 +1127,8 @@ void GunRuntime::ensureModelAssetLocked(const pack::ResourceId& displayId, const
+@@ -980,6 +1131,8 @@ void GunRuntime::ensureModelAssetLocked(const pack::ResourceId& displayId, const
      if (!pixels || tw <= 0 || th <= 0) {
          if (pixels) stbi_image_free(pixels);
          logWarn("[model] Failed to decode PNG: " + texPath);
@@ -4142,7 +4340,7 @@ index cb67985..cf52616 100644
          return;
      }
  
-@@ -997,6 +1146,8 @@ void GunRuntime::ensureModelAssetLocked(const pack::ResourceId& displayId, const
+@@ -997,6 +1150,8 @@ void GunRuntime::ensureModelAssetLocked(const pack::ResourceId& displayId, const
          asset->rigid = model::compileRigidGunModel(asset->geo, false);
      } catch (const std::exception& e) {
          logWarn("[model] Parse failed for " + geoPath + ": " + e.what());
@@ -4151,7 +4349,7 @@ index cb67985..cf52616 100644
          return;
      }
  
-@@ -1247,6 +1398,15 @@ void GunRuntime::rebuildCompatibleAttachmentsLocked() {
+@@ -1247,6 +1402,15 @@ void GunRuntime::rebuildCompatibleAttachmentsLocked() {
  }
  
  void GunRuntime::refreshAttachmentStateLocked(bool adjustMagCapacity) {
@@ -4167,7 +4365,7 @@ index cb67985..cf52616 100644
      mActiveRenderAtts = {};
      mActiveAttModels = {};
      mActiveGunState = {};
-@@ -1258,7 +1418,8 @@ void GunRuntime::refreshAttachmentStateLocked(bool adjustMagCapacity) {
+@@ -1258,7 +1422,8 @@ void GunRuntime::refreshAttachmentStateLocked(bool adjustMagCapacity) {
      const auto& b = gd.bullet;
  
      for (size_t s = 0; s < 6; ++s) {
@@ -4177,7 +4375,7 @@ index cb67985..cf52616 100644
          const auto installedId = pack::ResourceId::parse(mActiveInstalled[s]);
          const bool builtIn = installedId && pack::isAllowedVirtualOem(gd, *installedId, s);
          if (!builtIn && !gun::allowAttachment(mCurrentGun->id.toString(), mActiveInstalled[s],
-@@ -1269,10 +1430,14 @@ void GunRuntime::refreshAttachmentStateLocked(bool adjustMagCapacity) {
+@@ -1269,10 +1434,14 @@ void GunRuntime::refreshAttachmentStateLocked(bool adjustMagCapacity) {
      }
  
      gun::InstalledAttachments effectiveInstalled = mActiveInstalled;
@@ -4194,7 +4392,7 @@ index cb67985..cf52616 100644
              effectiveInstalled[s] = spec->defaultAttachment->toString();
          }
      }
-@@ -1484,6 +1649,7 @@ void GunRuntime::loadLoadoutsFromDiskLocked() {
+@@ -1484,6 +1653,7 @@ void GunRuntime::loadLoadoutsFromDiskLocked() {
                      inst[s] = it.value()[s].get<std::string>();
                  }
              }
@@ -4202,7 +4400,7 @@ index cb67985..cf52616 100644
              mGunLoadouts[it.key()] = std::move(inst);
          }
          logInfo("[refit] Loaded " + std::to_string(mGunLoadouts.size()) + " saved gun loadout(s)");
-@@ -1492,6 +1658,7 @@ void GunRuntime::loadLoadoutsFromDiskLocked() {
+@@ -1492,6 +1662,7 @@ void GunRuntime::loadLoadoutsFromDiskLocked() {
  }
  
  void GunRuntime::saveLoadoutsToDiskLocked() const {
@@ -4210,7 +4408,7 @@ index cb67985..cf52616 100644
      if (mLoadoutPath.empty()) return;
      try {
          std::error_code ec;
-@@ -1536,6 +1703,7 @@ PackStats GunRuntime::loadGunPacks(const std::vector<std::filesystem::path>& can
+@@ -1536,6 +1707,7 @@ PackStats GunRuntime::loadGunPacks(const std::vector<std::filesystem::path>& can
      mCurrentModel.reset();
      mModelLru.clear();
      mModelCache.clear();
@@ -4218,7 +4416,7 @@ index cb67985..cf52616 100644
      mLatestPose.clear();
      mActiveHudImageId.clear();
      mActiveAmmoImageId.clear();
-@@ -1721,6 +1889,7 @@ void GunRuntime::setBridgeActive(bool active) {
+@@ -1721,6 +1893,7 @@ void GunRuntime::setBridgeActive(bool active) {
      std::lock_guard lock(mMutex);
      if (mBridgeActive != active) {
          mBridgeActive = active;
@@ -4226,7 +4424,7 @@ index cb67985..cf52616 100644
          if (active) {
              mConfigSyncPending = true;
              mLastCfgSyncTime = -10.0;
-@@ -1735,13 +1904,100 @@ void GunRuntime::syncHeldCarrier(const CarrierNbt& held) {
+@@ -1735,13 +1908,100 @@ void GunRuntime::syncHeldCarrier(const CarrierNbt& held) {
      const bool slotChanged = mHeldScriptSlot != held.inventorySlot;
      if (slotChanged) mSentStance = -1;
      mHeldScriptSlot = nowHoldingGun ? held.inventorySlot : -1;
@@ -4333,7 +4531,7 @@ index cb67985..cf52616 100644
      bool changed = false;
  
      if (mHoldingGun != nowHoldingGun) {
-@@ -1786,10 +2042,10 @@ void GunRuntime::syncHeldCarrier(const CarrierNbt& held) {
+@@ -1786,10 +2046,10 @@ void GunRuntime::syncHeldCarrier(const CarrierNbt& held) {
          mHeldInstanceKey.clear();
          mThirdPersonViewValid = false;
      }
@@ -4347,7 +4545,7 @@ index cb67985..cf52616 100644
              if (parsed) {
                  const std::string canonical = parsed->toString();
                  for (size_t i = 0; i < mSortedGuns.size(); ++i) {
-@@ -1797,21 +2053,44 @@ void GunRuntime::syncHeldCarrier(const CarrierNbt& held) {
+@@ -1797,21 +2057,44 @@ void GunRuntime::syncHeldCarrier(const CarrierNbt& held) {
                          mSelectedIdx = i;
                          saveCurrentMagStateLocked();
                          const auto previousKey = mHeldInstanceKey;
@@ -4396,7 +4594,7 @@ index cb67985..cf52616 100644
                          if (!isInventoryFeedLocked() && held.hasAmmoCount) {
                              mAmmo = std::clamp(held.ammoCount, 0, std::max(mMaxAmmo, held.ammoCount));
                          }
-@@ -1912,8 +2191,22 @@ bool GunRuntime::queueGunActionLocked(std::string_view name, Json args) {
+@@ -1912,8 +2195,22 @@ bool GunRuntime::queueGunActionLocked(std::string_view name, Json args) {
  }
  
  bool GunRuntime::requestHeldAttachmentLocked(size_t slot, std::string_view id) {
@@ -4421,7 +4619,7 @@ index cb67985..cf52616 100644
          mRefitNotice = "TaCZ behavior pack unavailable";
          mRefitNoticeUntil = (mLastTick >= 0.0 ? mLastTick : monotonicNow()) + 2.4;
          mRevision++;
-@@ -2016,6 +2309,8 @@ std::string GunRuntime::resolveSlotTexturePath(const CarrierNbt& item) const {
+@@ -2016,6 +2313,8 @@ std::string GunRuntime::resolveSlotTexturePath(const CarrierNbt& item) const {
  }
  
  void GunRuntime::equipLocked(const pack::ResourceId& id, double nowSeconds, std::string heldKey) {
@@ -4430,7 +4628,7 @@ index cb67985..cf52616 100644
      if (!mBridgeActive || mBoundToNbt) saveCurrentMagStateLocked();
      mHeldInstanceKey = std::move(heldKey);
  
-@@ -2100,6 +2395,99 @@ void GunRuntime::equipLocked(const pack::ResourceId& id, double nowSeconds, std:
+@@ -2100,6 +2399,99 @@ void GunRuntime::equipLocked(const pack::ResourceId& id, double nowSeconds, std:
      if (mCurrentGun && mCurrentDisplay) {
          auto warnFn = [this](const std::string& w) { logWarn("[anim] " + w); };
          mAnimations = pack::loadGunAnimations(mRegistry, *mCurrentDisplay, warnFn);
@@ -4530,7 +4728,7 @@ index cb67985..cf52616 100644
  
          mAnimCtx = lua::AnimationContext{};
          mAnimCtx.ammo = mAmmo;
-@@ -2126,10 +2514,14 @@ void GunRuntime::equipLocked(const pack::ResourceId& id, double nowSeconds, std:
+@@ -2126,10 +2518,14 @@ void GunRuntime::equipLocked(const pack::ResourceId& id, double nowSeconds, std:
          mRefitView.setOpen(true);
      }
      mActiveInstalled = {};
@@ -4549,7 +4747,7 @@ index cb67985..cf52616 100644
      }
      rebuildCompatibleAttachmentsLocked();
      refreshAttachmentStateLocked(true);
-@@ -2229,6 +2621,13 @@ void GunRuntime::equipLocked(const pack::ResourceId& id, double nowSeconds, std:
+@@ -2229,6 +2625,13 @@ void GunRuntime::equipLocked(const pack::ResourceId& id, double nowSeconds, std:
          ? *mCurrentGun->index.display
          : id;
      ensureModelAssetLocked(dispId, mCurrentDisplay);
@@ -4563,7 +4761,7 @@ index cb67985..cf52616 100644
      ensureHudImageLocked(mCurrentDisplay, false);
      mActiveAmmoImageId.clear();
      if (mCurrentGun && mCurrentGun->data.ammoId) {
-@@ -2324,6 +2723,13 @@ void GunRuntime::cancelInputState() {
+@@ -2324,6 +2727,13 @@ void GunRuntime::cancelInputState() {
  
  void GunRuntime::setFireHeld(bool held) {
      std::lock_guard lock(mMutex);
@@ -4577,7 +4775,7 @@ index cb67985..cf52616 100644
      if (mFireHeld == held) return;
      if (held && mCurrentGun && !mReloading && !mBolting && !mRefitOpen) {
          const auto mode = mAvailableModes[mFireModeIdx];
-@@ -2480,6 +2886,15 @@ void GunRuntime::triggerReloadLocked(double nowSeconds) {
+@@ -2480,6 +2890,15 @@ void GunRuntime::triggerReloadLocked(double nowSeconds) {
      if (!mCurrentGun || mReloading || mBolting) return;
  
      if (isInventoryFeedLocked()) return;
@@ -4593,7 +4791,7 @@ index cb67985..cf52616 100644
      const auto boltKind = mCurrentGun->data.bolt.value_or(pack::Bolt::OpenBolt);
      const bool usesBarrel = (boltKind == pack::Bolt::ClosedBolt || boltKind == pack::Bolt::ManualAction);
      const bool full = (mAmmo >= mMaxAmmo) && (!usesBarrel || mBarrel);
-@@ -2694,20 +3109,10 @@ void GunRuntime::triggerRefitToggle() {
+@@ -2694,20 +3113,10 @@ void GunRuntime::triggerRefitToggle() {
          mFireHeld = false;
          mInspecting = false;
          mRefitFrozenWalkDist = mWalkDist;
@@ -4617,7 +4815,7 @@ index cb67985..cf52616 100644
          sendLuaTriggerLocked("idle");
          mLastMoveState = "idle";
          mRefitPage = 0;
-@@ -2751,6 +3156,7 @@ void GunRuntime::selectRefitSlot(int slot) {
+@@ -2751,6 +3160,7 @@ void GunRuntime::selectRefitSlot(int slot) {
      mRefitPage = 0;
      mRefitView.changeView(mRefitDesiredSlot);
      ensureRefitIconsUploadedLocked();
@@ -4625,7 +4823,7 @@ index cb67985..cf52616 100644
      mRevision++;
  }
  
-@@ -2760,6 +3166,14 @@ void GunRuntime::equipRefitAttachment(int slot, const std::string& attId) {
+@@ -2760,6 +3170,14 @@ void GunRuntime::equipRefitAttachment(int slot, const std::string& attId) {
      const size_t s = static_cast<size_t>(slot);
      const bool enforceSurvival = mBridgeActive && mGameTypeKnown && !mIsCreative && mConfig.survivalAttLock;
      const std::string prevId = mActiveInstalled[s];
@@ -4640,7 +4838,7 @@ index cb67985..cf52616 100644
  
      if (attId.empty()) {
          if (!prevId.empty()) {
-@@ -2785,7 +3199,10 @@ void GunRuntime::equipRefitAttachment(int slot, const std::string& attId) {
+@@ -2785,7 +3203,10 @@ void GunRuntime::equipRefitAttachment(int slot, const std::string& attId) {
      for (const auto& cid : list) {
          if (cid.toString() == attId) { matched = &cid; break; }
      }
@@ -4652,7 +4850,7 @@ index cb67985..cf52616 100644
  
      if (prevId == attId) return;
  
-@@ -2798,6 +3215,7 @@ void GunRuntime::equipRefitAttachment(int slot, const std::string& attId) {
+@@ -2798,6 +3219,7 @@ void GunRuntime::equipRefitAttachment(int slot, const std::string& attId) {
          const int have = (it != mOwnedAttachments.end()) ? it->second : 0;
          if (have <= 0) {
              playDisplaySoundLocked("dry_fire", 0.55f);
@@ -4660,7 +4858,7 @@ index cb67985..cf52616 100644
              mRefitNotice = "Locked - requires attachment item in inventory";
              mRefitNoticeUntil = (mLastTick >= 0.0 ? mLastTick : monotonicNow()) + 2.4;
              mRevision++;
-@@ -2806,16 +3224,17 @@ void GunRuntime::equipRefitAttachment(int slot, const std::string& attId) {
+@@ -2806,16 +3228,17 @@ void GunRuntime::equipRefitAttachment(int slot, const std::string& attId) {
  
          if (have <= 1) mOwnedAttachments.erase(it);
          else it->second = have - 1;
@@ -4680,7 +4878,7 @@ index cb67985..cf52616 100644
      refreshAttachmentStateLocked(true);
      saveLoadoutsToDiskLocked();
      ensureRefitIconsUploadedLocked();
-@@ -2830,6 +3249,7 @@ void GunRuntime::stepRefitPage(int delta, int perPage) {
+@@ -2830,6 +3253,7 @@ void GunRuntime::stepRefitPage(int delta, int perPage) {
      const int pages = std::max(1, (total + pp - 1) / pp);
      const int next = std::clamp(mRefitPage + delta, 0, pages - 1);
      if (next == mRefitPage) return;
@@ -4688,7 +4886,7 @@ index cb67985..cf52616 100644
      mRefitPage = next;
      ensureRefitIconsUploadedLocked();
      mRevision++;
-@@ -2887,10 +3307,14 @@ void GunRuntime::stepRefitAttachment(int delta) {
+@@ -2887,10 +3311,14 @@ void GunRuntime::stepRefitAttachment(int delta) {
      if (list.empty()) return;
  
      const int count = static_cast<int>(list.size()) + 1;
@@ -4705,7 +4903,7 @@ index cb67985..cf52616 100644
                  cur = static_cast<int>(i) + 1;
                  break;
              }
-@@ -2921,11 +3345,11 @@ void GunRuntime::stepRefitAttachment(int delta) {
+@@ -2921,11 +3349,11 @@ void GunRuntime::stepRefitAttachment(int delta) {
  
      if (requestHeldAttachmentLocked(s, next == 0 ? std::string{} : list[static_cast<size_t>(next - 1)].toString())) return;
      if (next == 0) {
@@ -4720,7 +4918,7 @@ index cb67985..cf52616 100644
              playAttachmentSoundLocked(*rid, "uninstall");
          }
      } else {
-@@ -2936,14 +3360,14 @@ void GunRuntime::stepRefitAttachment(int delta) {
+@@ -2936,14 +3364,14 @@ void GunRuntime::stepRefitAttachment(int delta) {
              if (oit == mOwnedAttachments.end() || oit->second <= 0) return;
              if (oit->second <= 1) mOwnedAttachments.erase(oit);
              else oit->second -= 1;
@@ -4737,7 +4935,7 @@ index cb67985..cf52616 100644
      refreshAttachmentStateLocked(true);
      saveLoadoutsToDiskLocked();
      ensureRefitIconsUploadedLocked();
-@@ -2962,9 +3386,36 @@ void GunRuntime::clearRefitAttachment() {
+@@ -2962,9 +3390,36 @@ void GunRuntime::clearRefitAttachment() {
      if (!mCurrentGun) return;
      const bool enforceSurvival = mBridgeActive && mGameTypeKnown && !mIsCreative && mConfig.survivalAttLock;
      if (mBridgeActive && mHoldingGun) {
@@ -4776,7 +4974,7 @@ index cb67985..cf52616 100644
          }
          return;
      }
-@@ -2973,27 +3424,32 @@ void GunRuntime::clearRefitAttachment() {
+@@ -2973,27 +3428,32 @@ void GunRuntime::clearRefitAttachment() {
      bool played = false;
      if (mRefitDesiredSlot >= 0 && mRefitDesiredSlot < 6) {
          const size_t s = static_cast<size_t>(mRefitDesiredSlot);
@@ -4818,7 +5016,7 @@ index cb67985..cf52616 100644
                  changed = true;
              }
          }
-@@ -3001,7 +3457,7 @@ void GunRuntime::clearRefitAttachment() {
+@@ -3001,7 +3461,7 @@ void GunRuntime::clearRefitAttachment() {
      }
      if (!changed) return;
      if (!played) playSoundResourceLocked(sfxId, 0.75f, 1.0f);
@@ -4827,7 +5025,7 @@ index cb67985..cf52616 100644
      refreshAttachmentStateLocked(true);
      saveLoadoutsToDiskLocked();
      mRevision++;
-@@ -3037,11 +3493,30 @@ void GunRuntime::toggleWeaponSling() {
+@@ -3037,11 +3497,30 @@ void GunRuntime::toggleWeaponSling() {
  
  void GunRuntime::triggerMelee() {
      std::lock_guard lock(mMutex);
@@ -4860,7 +5058,7 @@ index cb67985..cf52616 100644
      mMeleeEnd = now + mMeleeDuration;
      mInspecting = false;
      if (mAiming) mAiming = false;
-@@ -3049,9 +3524,25 @@ void GunRuntime::triggerMelee() {
+@@ -3049,9 +3528,25 @@ void GunRuntime::triggerMelee() {
      const bool hasPush = mAnimations.contains("melee_push");
      const bool hasStock = mAnimations.contains("melee_stock");
      const bool hasBayonet = mAnimations.contains("melee_bayonet_1");
@@ -4888,7 +5086,7 @@ index cb67985..cf52616 100644
          sendLuaTriggerLocked("bayonet_muzzle");
      } else if (hasStock) {
          sendLuaTriggerLocked("bayonet_stock");
-@@ -3059,8 +3550,7 @@ void GunRuntime::triggerMelee() {
+@@ -3059,8 +3554,7 @@ void GunRuntime::triggerMelee() {
          sendLuaTriggerLocked("bayonet_push");
      }
  
@@ -4898,7 +5096,7 @@ index cb67985..cf52616 100644
          if (mCurrentDisplay->sounds.contains("melee_push")) {
              playDisplaySoundLocked("melee_push", 0.92f);
              played = true;
-@@ -3112,6 +3602,11 @@ void GunRuntime::setHoldOnlyHud(bool holdOnly) {
+@@ -3112,6 +3606,11 @@ void GunRuntime::setHoldOnlyHud(bool holdOnly) {
  
  void GunRuntime::fireOneShotLocked(double nowSeconds) {
      if (!mCurrentGun) return;
@@ -4910,7 +5108,7 @@ index cb67985..cf52616 100644
      const auto boltKind = mCurrentGun->data.bolt.value_or(pack::Bolt::OpenBolt);
      const bool invFeed = isInventoryFeedLocked();
      const bool infinite = invFeed ? hasUnlimitedInventoryAmmoLocked() : mCurrentGun->data.reload.infinite;
-@@ -3328,16 +3823,20 @@ void GunRuntime::fireOneShotLocked(double nowSeconds) {
+@@ -3328,16 +3827,20 @@ void GunRuntime::fireOneShotLocked(double nowSeconds) {
  
  void GunRuntime::tick(double nowSeconds) {
      std::lock_guard lock(mMutex);
@@ -4935,7 +5133,7 @@ index cb67985..cf52616 100644
              const bool sent = queueGunActionLocked("stance", Json::array({stance, factor}));
              mSentStance = stance;
              mNextStanceSync = nowSeconds + (sent ? 0.4 : 0.05);
-@@ -3369,13 +3868,22 @@ void GunRuntime::tick(double nowSeconds) {
+@@ -3369,13 +3872,24 @@ void GunRuntime::tick(double nowSeconds) {
              (mConfig.creativeConsumeAmmo ? 16 : 0) |
              (mConfig.hitMarkerEnable ? 32 : 0) |
              (mConfig.killAmountEnable ? 64 : 0) |
@@ -4948,18 +5146,20 @@ index cb67985..cf52616 100644
              std::clamp(mConfig.damageCounterResetSec, 1, 30)
          })}));
      }
-+    // Hide the vanilla HUD while the attachment menu is open. Repeated each second as a
-+    // heartbeat, so the pack can restore the HUD by itself if we stop sending.
-+    if (mBridgeActive && (mRefitOpen != mVanillaHudHidden || (mRefitOpen && nowSeconds - mVanillaHudSentAt >= 1.0))) {
-+        if (scriptBridge::queueAction(Json::array({"vanillahud", Json::array({mRefitOpen})}))) {
-+            mVanillaHudHidden = mRefitOpen;
++    // Vanilla HUD: all hidden in the attachment menu; only the health bar hidden while our
++    // player card replaces it. Repeated each second so the pack can restore it on its own.
++    const bool cardOn = mConfig.playerCardEnable && mHoldingGun && mHudVisible && !mRefitOpen;
++    const int hudState = (mRefitOpen ? 1 : 0) | (cardOn ? 2 : 0);
++    if (mBridgeActive && (hudState != mVanillaHudState || (hudState != 0 && nowSeconds - mVanillaHudSentAt >= 1.0))) {
++        if (scriptBridge::queueAction(Json::array({"vanillahud", Json::array({mRefitOpen, cardOn})}))) {
++            mVanillaHudState = hudState;
 +            mVanillaHudSentAt = nowSeconds;
 +        }
 +    }
      if (mLastTick < 0.0) mLastTick = nowSeconds;
      const float dt = static_cast<float>(std::clamp(nowSeconds - mLastTick, 0.0, 0.2));
      mLastTick = nowSeconds;
-@@ -3384,7 +3892,9 @@ void GunRuntime::tick(double nowSeconds) {
+@@ -3384,7 +3898,9 @@ void GunRuntime::tick(double nowSeconds) {
      bool changed = false;
  
      const float aimDur = std::max(0.04f, mEffStats.adsSeconds);
@@ -4970,7 +5170,7 @@ index cb67985..cf52616 100644
  
      {
          const auto rSnap = mRefitView.advance(static_cast<int64_t>(nowSeconds * 1000.0));
-@@ -3688,6 +4198,18 @@ HudSnapshot GunRuntime::snapshot() const {
+@@ -3688,6 +4204,18 @@ HudSnapshot GunRuntime::snapshot() const {
      std::lock_guard lock(mMutex);
      HudSnapshot s;
      s.revision = mRevision;
@@ -4989,17 +5189,18 @@ index cb67985..cf52616 100644
      s.hudVisible = mHudVisible;
      s.holdOnlyHud = mHoldOnlyHud;
      s.holdingGun = mHoldingGun;
-@@ -3730,6 +4252,9 @@ HudSnapshot GunRuntime::snapshot() const {
+@@ -3730,6 +4258,10 @@ HudSnapshot GunRuntime::snapshot() const {
  
      const int64_t nowMs = static_cast<int64_t>(((mLastTick >= 0.0) ? mLastTick : monotonicNow()) * 1000.0);
      s.hitMarkerEnable = mConfig.hitMarkerEnable;
 +    s.minimapEnable = mConfig.minimapEnable;
 +    s.minimapRound = mConfig.minimapRound;
 +    s.minimapRotate = mConfig.minimapRotate;
++    s.playerCardEnable = mConfig.playerCardEnable;
      if (mConfig.killAmountEnable) {
          const int64_t timeoutMs = model::killamount::durationMsFromSeconds(mConfig.killAmountDurationSec);
          const auto ks = mKillAmount.sample(nowMs, timeoutMs);
-@@ -4313,6 +4838,17 @@ void GunRuntime::uploadBuiltinUiImages() {
+@@ -4313,6 +4845,17 @@ void GunRuntime::uploadBuiltinUiImages() {
      loadAndRun("textures/hud/fire_mode_semi.png", [&](const stbi_uc* px, int w, int h) {
          uploadSubRect("tacz.ui.mode.semi", px, w, h, 0, 0, w, h, false);
      });
@@ -5017,7 +5218,7 @@ index cb67985..cf52616 100644
      loadAndRun("textures/hud/heat_base.png", [&](const stbi_uc* px, int w, int h) {
          uploadSubRect("tacz.ui.heat_base", px, w, h, 0, 0, w, h, false);
      });
-@@ -4700,6 +5236,63 @@ int wbGroupOrder(std::string_view tableKey, std::string_view g) {
+@@ -4700,6 +5243,63 @@ int wbGroupOrder(std::string_view tableKey, std::string_view g) {
  
  }
  
@@ -5081,7 +5282,7 @@ index cb67985..cf52616 100644
  std::string GunRuntime::ensureSlotImageUploadedLocked(const std::string& assetPath, const std::string& imgId) {
      if (assetPath.empty() || imgId.empty() || !mImageSink) return {};
      if (mImageDims.find(imgId) != mImageDims.end()) return imgId;
-@@ -4863,6 +5456,1018 @@ void GunRuntime::ensureWorkbenchCatalogLocked() {
+@@ -4863,6 +5463,1018 @@ void GunRuntime::ensureWorkbenchCatalogLocked() {
      mWbCatalogBuilt = true;
  }
  
@@ -6100,7 +6301,7 @@ index cb67985..cf52616 100644
  int GunRuntime::countInventoryMatLocked(const CachedWbRecipe::Mat& m) const {
      int total = 0;
      for (const auto& id : m.itemIds) {
-@@ -5181,7 +6786,24 @@ void GunRuntime::workbenchCraftSelected() {
+@@ -5181,7 +6793,24 @@ void GunRuntime::workbenchCraftSelected() {
          return;
      }
  
@@ -6127,7 +6328,7 @@ index cb67985..cf52616 100644
          mWbNoticeOk = false;
          mWbNoticeUntil = now + 2.2;
 diff --git a/src/game/GunRuntime.hpp b/src/game/GunRuntime.hpp
-index 8ec93a5..487bd7f 100644
+index 8ec93a5..71f1a5f 100644
 --- a/src/game/GunRuntime.hpp
 +++ b/src/game/GunRuntime.hpp
 @@ -5,6 +5,7 @@
@@ -6138,17 +6339,18 @@ index 8ec93a5..487bd7f 100644
  #include <memory>
  #include <mutex>
  #include <optional>
-@@ -86,6 +87,9 @@ struct AndroidTaczConfig {
+@@ -86,6 +87,10 @@ struct AndroidTaczConfig {
      float screenDistanceCoeff = 0.70f;
  
      bool killAmountEnable = true;
 +    bool minimapEnable = true;
 +    bool minimapRound = false;
 +    bool minimapRotate = false;
++    bool playerCardEnable = true;
      float killAmountDurationSec = 3.0f;
      bool hitMarkerEnable = true;
      std::string crosshairType = "dot";
-@@ -215,6 +219,12 @@ struct HudSnapshot {
+@@ -215,6 +220,12 @@ struct HudSnapshot {
      bool hasBulletInBarrel = false;
      bool closedBolt = false;
      std::string fireMode = "AUTO";
@@ -6161,15 +6363,16 @@ index 8ec93a5..487bd7f 100644
  
      bool firing = false;
      bool aiming = false;
-@@ -343,6 +353,7 @@ struct HudSnapshot {
+@@ -343,6 +354,8 @@ struct HudSnapshot {
      bool refitShowStats = false;
      GunDiagramStats diagram{};
  
 +    bool minimapEnable = true, minimapRound = false, minimapRotate = false;
++    bool playerCardEnable = true;
      bool killVisible = false;
      std::string killText;
      uint32_t killRgb24 = 0xFFFFFFu;
-@@ -467,8 +478,15 @@ public:
+@@ -467,8 +480,15 @@ public:
      void setSoundStopSink(SoundStopSink sink);
      void setRecoilSink(RecoilSink sink);
      void setLoadoutStoragePath(const std::filesystem::path& path);
@@ -6185,7 +6388,7 @@ index 8ec93a5..487bd7f 100644
  
      [[nodiscard]] std::optional<std::string> readAssetFile(const std::string& assetPath) const;
  
-@@ -527,6 +545,7 @@ public:
+@@ -527,6 +547,7 @@ public:
      [[nodiscard]] std::string thirdPersonAnimForGun(const std::string& gunIdStr) const;
      void uploadBuiltinUiImages();
      void triggerMelee();
@@ -6193,7 +6396,7 @@ index 8ec93a5..487bd7f 100644
      void toggleWeaponSling();
      void setCrawl(bool crawling);
      void setHudVisible(bool visible);
-@@ -640,6 +659,10 @@ private:
+@@ -640,6 +661,10 @@ private:
      bool mHoldingGun = false;
      bool mBoundToNbt = false;
      std::string mLastNbtGunId;
@@ -6204,7 +6407,7 @@ index 8ec93a5..487bd7f 100644
  
      int mAmmo = 0;
      int mMaxAmmo = 30;
-@@ -713,6 +736,12 @@ private:
+@@ -713,6 +738,13 @@ private:
      bool mOnGround = true;
      double mLastGroundedTime = 0.0;
      bool mKinValid = false;
@@ -6212,12 +6415,13 @@ index 8ec93a5..487bd7f 100644
 +    uint32_t mHudHitSeq = 0;
 +    uint32_t mHudKillSeq = 0;
 +    uint32_t mHudMapSeq = 0;
-+    bool mVanillaHudHidden = false;
++    int mVanillaHudState = 0; // bit 0: attachment menu, bit 1: player card
++    uint32_t mHudCardSeq = 0;
 +    double mVanillaHudSentAt = -10.0;
      bool mFirstPerson = true;
      bool mThirdPersonViewValid = false;
      std::string mThirdPersonGunId;
-@@ -753,6 +782,7 @@ private:
+@@ -753,6 +785,7 @@ private:
      std::shared_ptr<const GunModelAsset> mCurrentModel;
      std::list<std::shared_ptr<GunModelAsset>> mModelLru;
      std::unordered_map<std::string, std::list<std::shared_ptr<GunModelAsset>>::iterator> mModelCache;
@@ -6225,7 +6429,7 @@ index 8ec93a5..487bd7f 100644
      animation::Pose mLatestPose;
      double mStartTime = -1.0;
      double mMuzzleShotTime = -10.0;
-@@ -798,9 +828,15 @@ private:
+@@ -798,9 +831,15 @@ private:
      };
  
      std::filesystem::path mLoadoutPath;
@@ -6241,7 +6445,7 @@ index 8ec93a5..487bd7f 100644
      std::string mOffhandAttachment;
      bool mHasScriptLoadout = false;
      int mHeldScriptSlot = -1;
-@@ -811,8 +847,13 @@ private:
+@@ -811,8 +850,13 @@ private:
      double mMuzzleSampleTime = -1.0;
      uint64_t mMuzzleSampleEpoch = 0;
      gun::AttachmentTagTable mAttTags;
@@ -6349,33 +6553,36 @@ index 6abe79d..fa20954 100644
      return true;
  }
 diff --git a/src/input/TouchControls.cpp b/src/input/TouchControls.cpp
-index da65071..06c5ae8 100644
+index da65071..597ce1b 100644
 --- a/src/input/TouchControls.cpp
 +++ b/src/input/TouchControls.cpp
-@@ -419,6 +419,9 @@ void TouchControls::loadConfigFromDisk() {
+@@ -419,6 +419,10 @@ void TouchControls::loadConfigFromDisk() {
          gb("kill_amount_enable", mCfg.killAmountEnable);
          gf("kill_amount_duration", mCfg.killAmountDurationSec, 0.5f, 15.0f);
          gb("hit_marker_enable", mCfg.hitMarkerEnable);
 +        gb("minimap_enable", mCfg.minimapEnable);
++        gb("player_card_enable", mCfg.playerCardEnable);
 +        gb("minimap_round", mCfg.minimapRound);
 +        gb("minimap_rotate", mCfg.minimapRotate);
          gb("auto_hide_buttons", mCfg.autoHideButtons);
          if (auto it = j.find("crosshair_type"); it != j.end() && it->is_string()) mCfg.crosshairType = it->get<std::string>();
          gb("fp_bullet_tracer", mCfg.fpBulletTracer);
-@@ -533,6 +536,9 @@ void TouchControls::saveConfigToDisk() const {
+@@ -533,6 +537,10 @@ void TouchControls::saveConfigToDisk() const {
              {"kill_amount_enable", mCfg.killAmountEnable},
              {"kill_amount_duration", mCfg.killAmountDurationSec},
              {"hit_marker_enable", mCfg.hitMarkerEnable},
 +            {"minimap_enable", mCfg.minimapEnable},
++            {"player_card_enable", mCfg.playerCardEnable},
 +            {"minimap_round", mCfg.minimapRound},
 +            {"minimap_rotate", mCfg.minimapRotate},
              {"auto_hide_buttons", mCfg.autoHideButtons},
              {"crosshair_type", mCfg.crosshairType},
              {"fp_bullet_tracer", mCfg.fpBulletTracer},
-@@ -619,6 +625,10 @@ std::vector<pl::modmenu::ConfigNodeV2> TouchControls::configNodes() const {
+@@ -619,6 +627,11 @@ std::vector<pl::modmenu::ConfigNodeV2> TouchControls::configNodes() const {
               {"line_2", "Line 2"}, {"line_3", "Line 3"}, {"trident_1", "Trident 1"}, {"trident_2", "Trident 2"},
               {"empty", "Hidden"}}),
          makeToggle("hit_marker_enable", "hud", "Hit marker", "Flash the crosshair when a shot hits.", mCfg.hitMarkerEnable),
++        makeToggle("player_card_enable", "hud", "Player card", "Your face, name and health in the bottom left.", mCfg.playerCardEnable),
 +        makeToggle("minimap_enable", "hud", "Minimap", "Show a map of your surroundings in the top left.", mCfg.minimapEnable),
 +        makeChoice("minimap_shape", "hud", "Minimap shape", "", mCfg.minimapRound ? "round" : "square", "square",
 +            {{"square", "Square"}, {"round", "Round"}}),
@@ -6383,10 +6590,12 @@ index da65071..06c5ae8 100644
          makeToggle("kill_amount_enable", "hud", "Kill counter", "Show a short kill streak above the hotbar.", mCfg.killAmountEnable),
  
          makeToggle("render_3d", "graphics", "3D guns", "Show the animated gun model in first person.", mRender3D),
-@@ -858,6 +868,12 @@ void TouchControls::registerAll(
+@@ -858,6 +871,14 @@ void TouchControls::registerAll(
                  mCfg.fpBulletTracer = parseBool(value); syncCfg = true;
              } else if (key == "hit_marker_enable") {
                  mCfg.hitMarkerEnable = parseBool(value); syncCfg = true;
++            } else if (key == "player_card_enable") {
++                mCfg.playerCardEnable = parseBool(value); syncCfg = true;
 +            } else if (key == "minimap_enable") {
 +                mCfg.minimapEnable = parseBool(value); syncCfg = true;
 +            } else if (key == "minimap_shape") {
@@ -6513,17 +6722,18 @@ index ae02f94..47d5939 100644
          muzzle[3] = glm::vec4(0.17f, -0.13f, -0.6f, 1.0f);
          const bool hasMuzzle = asset.muzzleBone >= 0 && static_cast<size_t>(asset.muzzleBone) < boneFrame.world.size();
 diff --git a/src/render/HudOverlay.cpp b/src/render/HudOverlay.cpp
-index 43629c2..853687e 100644
+index 43629c2..3adf09b 100644
 --- a/src/render/HudOverlay.cpp
 +++ b/src/render/HudOverlay.cpp
-@@ -1,4 +1,6 @@
+@@ -1,4 +1,7 @@
  #include "HudOverlay.hpp"
 +#include "RefitAnchors.hpp"
++#include "PlayerFace.hpp"
 +#include "EngineAnchors.hpp"
  
  #include <algorithm>
  #include <chrono>
-@@ -52,6 +54,17 @@ pl::modmenu::DrawCommand makeRectStroke(float x, float y, float w, float h, uint
+@@ -52,6 +55,17 @@ pl::modmenu::DrawCommand makeRectStroke(float x, float y, float w, float h, uint
      return c;
  }
  
@@ -6541,7 +6751,7 @@ index 43629c2..853687e 100644
  std::string sanitizeModifiedUtf8(const std::string& input) {
      bool fastClean = true;
      for (unsigned char c : input) {
-@@ -171,16 +184,12 @@ void scaleCmdAlpha(std::vector<pl::modmenu::DrawCommand>& cmds, size_t startIdx,
+@@ -171,16 +185,12 @@ void scaleCmdAlpha(std::vector<pl::modmenu::DrawCommand>& cmds, size_t startIdx,
  
  void computeAmmoBoxRect(float sw, float sh, float scaleMul, float normX, float normY,
                          float& outGs, UiRect& outBox) {
@@ -6564,7 +6774,7 @@ index 43629c2..853687e 100644
      if (normX >= 0.0f) {
          const float maxX = std::max(0.0f, sw - bw);
          bx = (normX > 1.5f) ? std::clamp(normX, 0.0f, maxX)
-@@ -251,37 +260,36 @@ RefitPixelLayout buildRefitPixelLayout(float surfW, float surfH,
+@@ -251,37 +261,36 @@ RefitPixelLayout buildRefitPixelLayout(float surfW, float surfH,
      leftX = std::clamp(leftX, 0.0f, maxRefitX);
      topY = std::clamp(topY, 0.0f, maxRefitY);
  
@@ -6624,7 +6834,7 @@ index 43629c2..853687e 100644
  
      l.panelBounds = {leftX, topY, rowW, panelH};
  
-@@ -1127,11 +1135,11 @@ bool HudOverlay::handleTouch(int action, int pointerId, float x, float y, RefitT
+@@ -1127,11 +1136,11 @@ bool HudOverlay::handleTouch(int action, int pointerId, float x, float y, RefitT
              const float dx = x - mDownX;
              const float dy = y - mDownY;
              const float dist = std::hypot(dx, dy);
@@ -6639,7 +6849,7 @@ index 43629c2..853687e 100644
                      outAction = {RefitTouchActionKind::PageUp, mHitMap.selectedSlot, mHitMap.perPage, {}};
                  }
              } else if (dist <= 40.0f) {
-@@ -1159,7 +1167,22 @@ bool HudOverlay::handleTouch(int action, int pointerId, float x, float y, RefitT
+@@ -1159,7 +1168,22 @@ bool HudOverlay::handleTouch(int action, int pointerId, float x, float y, RefitT
  
  void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
      std::lock_guard renderLock(mRenderMutex);
@@ -6662,7 +6872,7 @@ index 43629c2..853687e 100644
          releaseAllButtons();
          mInputEpoch.store(0,std::memory_order_release);
          force=true;
-@@ -1182,15 +1205,59 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
+@@ -1182,15 +1206,75 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
      const bool inLauncherEditor = snap.launcherHudEditor && hasSurf;
  
      if (!allowDraw && !snap.hudEditMode && !inLauncherEditor) {
@@ -6695,6 +6905,22 @@ index 43629c2..853687e 100644
 +    constexpr int64_t kFeedMs = 5000, kXpMs = 1800;
 +    struct FeedRow { KillEvent ev; int64_t at; };
 +    static std::vector<FeedRow> feed;
++    // red corners at 5 hearts or less, eased in and out
++    static float hurt = 0.0f, hurtTarget = 0.0f;
++    static int64_t hurtAt = 0, healthAt = -100000;
++    static uint32_t seenHealth = 0;
++    if (playerCardSeq() != seenHealth) {
++        seenHealth = playerCardSeq();
++        healthAt = nowMs;
++        const PlayerCard now = readPlayerCard();
++        hurtTarget = now.health <= 10.0f ? 0.60f + 0.40f * (1.0f - std::clamp(now.health / 10.0f, 0.0f, 1.0f)) : 0.0f;
++    }
++    if (nowMs - healthAt > 2500) hurtTarget = 0.0f;
++    const float hurtStep = std::clamp(static_cast<float>(nowMs - hurtAt) / 600.0f, 0.0f, 0.1f);
++    hurtAt = nowMs;
++    hurt += std::clamp(hurtTarget - hurt, -hurtStep, hurtStep);
++    const bool hurtFading = std::fabs(hurtTarget - hurt) > 0.005f;
++
 +    static uint32_t seenKill = 0;
 +    static int64_t xpSince = -100000;
 +    static int xpTotal = 0;
@@ -6715,7 +6941,7 @@ index 43629c2..853687e 100644
 +    const bool killAnimating = !feed.empty() ? nowMs - feed.back().at < kFeedMs : false;
 +    const bool killTail = nowMs - xpSince < kFeedMs + 500; // one more frame to erase the last row
 +    const bool hudAnimating = (snap.refitOpen && (nowMs - refitSince < 450 || nowMs - slotSince < 450)) ||
-+                              nowMs - hitSince < 3500 || killAnimating || killTail;
++                              nowMs - hitSince < 3500 || killAnimating || killTail || hurtFading;
 +    const bool hasFeedbackAnim = snap.killVisible || (snap.hitMarkerAlpha > 0.005f) || hudAnimating;
  
      if (!snap.shouldRenderHud() && !allowBtnsForState && !hasFeedbackAnim && !inLauncherEditor) {
@@ -6723,7 +6949,7 @@ index 43629c2..853687e 100644
          clear();
          return;
      }
-@@ -1206,10 +1273,12 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
+@@ -1206,10 +1290,12 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
      const bool sizeChanged = measured && (std::fabs(surf.width - mLastSurfW) > 1.0f || std::fabs(surf.height - mLastSurfH) > 1.0f);
      const bool editorChanged = (inLauncherEditor != mLastLauncherHudEditor);
  
@@ -6737,7 +6963,7 @@ index 43629c2..853687e 100644
      mLastRevision = snap.revision;
      mLastPressedMask = pressedMask;
      mLastLauncherHudEditor = inLauncherEditor;
-@@ -1221,7 +1290,185 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
+@@ -1221,7 +1307,243 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
      std::vector<pl::modmenu::DrawCommand> cmds;
      cmds.reserve(160);
  
@@ -6769,6 +6995,64 @@ index 43629c2..853687e 100644
 +        std::snprintf(buf, sizeof(buf), "TOTAL %.1f  |  %d HITS  |  %.1f DPS", snap.hitTotal, snap.hitCount, snap.hitDps);
 +        pushShadowText(cmds, cx, y + 55.0f * k, buf, 9.0f * k, 0xFFE0E0E0u, -2.0f, 1.0f);
 +        scaleCmdAlpha(cmds, start, std::min(in, out));
++    };
++
++    auto emitHurtVignette = [&]() {
++        if (hurt <= 0.005f || !hasSurf) return;
++        static const bool ready = [] {
++            constexpr int w = 160, h = 90;
++            std::vector<unsigned char> px(w * h * 4);
++            for (int y = 0; y < h; ++y) {
++                for (int x = 0; x < w; ++x) {
++                    const float dx = (x + 0.5f) / w * 2.0f - 1.0f, dy = (y + 0.5f) / h * 2.0f - 1.0f;
++                    // clear in the middle and along the edge centres, strongest in the corners
++                    const float t = std::clamp((std::sqrt(dx * dx + dy * dy) - 0.72f) / 0.66f, 0.0f, 1.0f);
++                    const size_t i = static_cast<size_t>(y * w + x) * 4;
++                    px[i] = 200;
++                    px[i + 1] = 12;
++                    px[i + 2] = 8;
++                    px[i + 3] = static_cast<unsigned char>(t * t * (3.0f - 2.0f * t) * 235.0f);
++                }
++            }
++            return pl::modmenu::registerImage("tacz.ui.hurt", px, w, h);
++        }();
++        if (ready) {
++            cmds.push_back(makeImage(0.0f, 0.0f, sw, sh, "tacz.ui.hurt",
++                                     withAlpha(0xFFFFFFu, static_cast<uint8_t>(std::clamp(hurt, 0.0f, 1.0f) * 255.0f))));
++        }
++    };
++
++    auto emitPlayerCard = [&]() {
++        static uint32_t seenCard = 0;
++        static int64_t cardAt = -100000;
++        if (playerCardSeq() != seenCard) { seenCard = playerCardSeq(); cardAt = nowMs; }
++        if (!snap.playerCardEnable || !hasSurf || nowMs - cardAt > 2500) return;
++        const PlayerCard card = readPlayerCard();
++
++        const float k = std::clamp(sh / 720.0f, 0.60f, 2.20f);
++        const float left = sw * 0.012f, w = 250.0f * k, face = 46.0f * k;
++        const float barH = 12.0f * k, top = sh - (face + barH + 6.0f * k) - 14.0f * k;
++        pushFade(cmds, left - 4.0f * k, top - 6.0f * k, w + 8.0f * k, face + barH + 18.0f * k, 0x000000u, 0x90);
++
++        const std::string faceId = playerface::id();
++        if (!faceId.empty()) {
++            cmds.push_back(makeImage(left, top, face, face, faceId, 0xFFFFFFFFu));
++        } else { // skin not read yet: show the first letter instead
++            cmds.push_back(makeRectFilled(left, top, face, face, 0xC0303840u, 0.0f));
++            pushShadowText(cmds, left + face * 0.5f, top + face * 0.70f,
++                           card.name.substr(0, utf8ByteLenForCodepoints(card.name, 1)), face * 0.55f,
++                           0xFFFFFFFFu, -2.0f, 1.0f);
++        }
++        pushShadowText(cmds, left + face + 10.0f * k, top + face * 0.62f, card.name, 16.0f * k, 0xFFFFFFFFu, 0.0f, 1.2f);
++
++        const float fill = std::clamp(card.health / card.maxHealth, 0.0f, 1.0f);
++        const uint32_t color = fill > 0.5f ? 0xFF9BE03Cu : fill > 0.25f ? 0xFFFFB02Eu : 0xFFFF4A3Cu;
++        const float barY = top + face + 6.0f * k;
++        cmds.push_back(makeRectFilled(left, barY, w, barH, 0xA0000000u, 0.0f));
++        if (fill > 0.0f) cmds.push_back(makeRectFilled(left, barY, w * fill, barH, color, 0.0f));
++        char buf[32];
++        std::snprintf(buf, sizeof(buf), "%.0f/%.0f", std::ceil(card.health), card.maxHealth);
++        pushShadowText(cmds, left + w, top + face * 0.62f, buf, 13.0f * k, color, -1.0f, 1.0f);
 +    };
 +
 +    auto emitMiniMap = [&]() {
@@ -6923,7 +7207,7 @@ index 43629c2..853687e 100644
          const float cx = hasSurf ? (sw * 0.5f) : centerAnchor(0.0f);
          const float cy = hasSurf ? (sh * 0.5f) : centerAnchor(0.0f);
          if (snap.hitMarkerEnable && snap.hitMarkerAlpha > 0.005f) {
-@@ -1317,32 +1564,8 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
+@@ -1317,32 +1639,8 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
  
          {
              const size_t ammoStart = cmds.size();
@@ -6958,7 +7242,7 @@ index 43629c2..853687e 100644
              scaleCmdAlpha(cmds, ammoStart, snap.ammoHudOpacity);
          }
  
-@@ -1461,30 +1684,8 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
+@@ -1461,30 +1759,8 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
  
          {
              const size_t ammoStart = cmds.size();
@@ -6991,7 +7275,7 @@ index 43629c2..853687e 100644
              scaleCmdAlpha(cmds, ammoStart, snap.ammoHudOpacity);
          }
  
-@@ -1880,8 +2081,7 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
+@@ -1880,8 +2156,7 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
              const float ty = std::min(sh - th - 6.0f, fy + fh + 6.0f);
              cmds.push_back(makeRectFilled(tx, ty, tw, th,
                                            snap.workbenchNoticeOk ? 0xDD112B18u : 0xDD381214u, 4.0f));
@@ -7001,7 +7285,7 @@ index 43629c2..853687e 100644
              pushShadowText(cmds, tx + tw * 0.5f, ty + th * 0.68f,
                             truncStr(snap.workbenchNotice, 34), std::max(9.0f, 5.0f * u),
                             snap.workbenchNoticeOk ? 0xFFB9F6CAu : 0xFFFFCDD2u, -2.0f, 0.9f);
-@@ -1937,8 +2137,9 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
+@@ -1937,8 +2212,9 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
          hm.slots = lay.slots;
          hm.listBounds = lay.listBounds;
  
@@ -7013,7 +7297,7 @@ index 43629c2..853687e 100644
          pushShadowText(
              cmds,
              lay.closeBtn.x + lay.closeBtn.w * 0.5f,
-@@ -1957,9 +2158,8 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
+@@ -1957,9 +2233,8 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
              hm.hasUnloadGun = true;
              hm.unloadGunBtn = {lay.closeBtn.x + lay.closeBtn.w + 8.0f, lay.closeBtn.y, uw, lay.closeBtn.h};
              cmds.push_back(makeRectFilled(hm.unloadGunBtn.x, hm.unloadGunBtn.y, hm.unloadGunBtn.w, hm.unloadGunBtn.h,
@@ -7025,7 +7309,7 @@ index 43629c2..853687e 100644
              pushShadowText(
                  cmds,
                  hm.unloadGunBtn.x + hm.unloadGunBtn.w * 0.5f,
-@@ -1972,342 +2172,241 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
+@@ -1972,342 +2247,241 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
              );
          }
  
@@ -7461,7 +7745,7 @@ index 43629c2..853687e 100644
 +                    first = first.substr(0, cut);
 +                    if (utf8CodepointCount(second) > perLine)
 +                        second = second.substr(0, utf8ByteLenForCodepoints(second, perLine - 2)) + "..";
-                 }
++                }
 +                const uint32_t nameCol = e.locked ? 0x80FFFFFFu : 0xFFFFFFFFu;
 +                pushShadowText(cmds, er.x + er.w * 0.5f, y + er.h * (second.empty() ? 0.87f : 0.82f), first, nameSize, nameCol, -2.0f, 1.0f);
 +                if (!second.empty())
@@ -7472,7 +7756,7 @@ index 43629c2..853687e 100644
 +                    char cBuf[16];
 +                    std::snprintf(cBuf, sizeof(cBuf), "x%d", std::min(e.ownedCount, 99));
 +                    pushShadowText(cmds, er.x + er.w - 5.0f, y + er.h * 0.26f, cBuf, nameSize, 0xFF81D4FAu, -1.0f, 1.0f);
-+                }
+                 }
 +                fade(cardStart, ct);
              }
 +            if (!hm.entries.empty() || pages > 1) hm.listBounds = lay.listBounds;
@@ -7560,7 +7844,16 @@ index 43629c2..853687e 100644
              );
          }
  
-@@ -2355,14 +2454,8 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
+@@ -2326,6 +2500,8 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
+         return;
+     }
+ 
++    emitHurtVignette();
++
+     {
+         std::lock_guard lock(mHitMutex);
+         mHitMap.open = false;
+@@ -2355,14 +2531,8 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
      const UiRect& ammoBox = ammoBoxPreview;
      const size_t ammoCmdStart = cmds.size();
  
@@ -7575,7 +7868,7 @@ index 43629c2..853687e 100644
  
      const float rightPad = std::clamp(sw * 0.016f, 12.0f, 26.0f);
      const float bottomPad = std::clamp(sh * 0.018f, 10.0f, 24.0f);
-@@ -2377,88 +2470,128 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
+@@ -2377,88 +2547,128 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
          return bottomAnchor(fromBottom);
      };
  
@@ -7774,15 +8067,73 @@ index 43629c2..853687e 100644
      model::hud::CrosshairState cs{};
      cs.holding = true;
      cs.firstPerson = true;
-@@ -2478,6 +2611,8 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
+@@ -2478,6 +2688,9 @@ void HudOverlay::render(const HudSnapshot& snap, bool force, bool allowDraw) {
      }
  
      emitKillAndHitFeedback();
 +    emitTargetCard();
 +    emitMiniMap();
++    emitPlayerCard();
  
      if (snap.aimProgress > 0.60f && snap.zoomCount > 1 && (snap.hasScope || snap.hasSight)) {
          char zBuf[40];
+diff --git a/src/render/PlayerFace.hpp b/src/render/PlayerFace.hpp
+new file mode 100644
+index 0000000..9189bec
+--- /dev/null
++++ b/src/render/PlayerFace.hpp
+@@ -0,0 +1,51 @@
++#pragma once
++// The face from the player's skin, registered as a HUD image for the player card.
++#include <cstddef>
++#include <cstdint>
++#include <mutex>
++#include <string>
++#include <vector>
++
++#include <pl/ModMenu.hpp>
++
++namespace tacz::android::playerface {
++
++inline std::mutex mutex;
++inline std::string currentId;
++inline std::vector<unsigned char> currentPixels;
++inline int serial = 0;
++
++inline void publish(int width, int height, const std::vector<uint8_t>& rgba) {
++    if (width < 64 || height < 32 || width % 64 != 0 ||
++        rgba.size() < static_cast<size_t>(width) * static_cast<size_t>(height) * 4) return;
++    const int unit = width / 64;
++    constexpr int kOut = 64;
++    std::vector<unsigned char> face(kOut * kOut * 4, 0);
++    for (int y = 0; y < kOut; ++y) {
++        for (int x = 0; x < kOut; ++x) {
++            const int fx = x * 8 * unit / kOut, fy = y * 8 * unit / kOut;
++            const size_t base = static_cast<size_t>((8 * unit + fy) * width + 8 * unit + fx) * 4;
++            const size_t hat = static_cast<size_t>((8 * unit + fy) * width + 40 * unit + fx) * 4;
++            const size_t from = rgba[hat + 3] > 127 ? hat : base;
++            const size_t to = static_cast<size_t>(y * kOut + x) * 4;
++            face[to] = rgba[from];
++            face[to + 1] = rgba[from + 1];
++            face[to + 2] = rgba[from + 2];
++            face[to + 3] = 255;
++        }
++    }
++    std::lock_guard lock(mutex);
++    if (face == currentPixels) return; // registered images cannot be replaced, so only add new ones
++    const std::string id = "tacz.ui.face." + std::to_string(++serial);
++    if (pl::modmenu::registerImage(id, face, kOut, kOut)) {
++        currentId = id;
++        currentPixels = std::move(face);
++    }
++}
++
++inline std::string id() {
++    std::lock_guard lock(mutex);
++    return currentId;
++}
++
++} // namespace tacz::android::playerface
 diff --git a/src/render/RefitAnchors.hpp b/src/render/RefitAnchors.hpp
 new file mode 100644
 index 0000000..347cd50
